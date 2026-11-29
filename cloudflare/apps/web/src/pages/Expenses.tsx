@@ -3,6 +3,7 @@ import { RefreshCw, Upload } from 'lucide-react'
 import { Card, CardHeader } from '../components/ui/Card'
 import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { type ExpenseRecord, callNexus, eur, loadExpenses, loadParams, money, uploadDocument } from '../lib/nexus'
+import { uploadResult } from '../lib/documents'
 import { deductibleEur, reclaimableVatEur, type FiscalParams } from '@fiscal'
 
 const STATUS: Record<string, string> = {
@@ -33,7 +34,7 @@ export function Expenses() {
         const path = await uploadDocument(f)
         const r = await callNexus<{ status: string; metrics: Record<string, number> }>('expense-agent', { mode: 'upload', path, kind: 'receipt' })
         const m = r.metrics
-        say(`${f.name}: ${m.route_book ? 'booked automatically' : m.route_review || m.needs_review ? 'waiting for your review' : m.invoices_ingested ? 'added to income' : m.duplicates ? 'already in the ledger' : r.status}`)
+        say(`${f.name}: ${uploadResult(m ?? {}, r.status)}`)
       } catch (e) { say(`${f.name}: ${(e as Error).message}`) }
     }
     setBusy(false); load()

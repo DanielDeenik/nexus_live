@@ -7,6 +7,7 @@ import { Settings } from './pages/Settings'
 import { IncomeTax } from './pages/IncomeTax'
 import { Review } from './pages/Review'
 import { Expenses } from './pages/Expenses'
+import { Documents } from './pages/Documents'
 import { TaxFilings } from './pages/TaxFilings'
 import { TimeDashboard } from './pages/time/TimeDashboard'
 import { TimeEntries } from './pages/time/TimeEntries'
@@ -84,6 +85,7 @@ function App() {
           <Route path="/forecast" element={<Forecast />} />
           <Route path="/review" element={<Review />} />
           <Route path="/expenses" element={<Expenses />} />
+          <Route path="/documents" element={<Documents />} />
           <Route path="/tax" element={<TaxFilings />} />
           <Route path="/time" element={<TimeDashboard />} />
           <Route path="/time/entries" element={<TimeEntries />} />
