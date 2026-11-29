@@ -64,7 +64,8 @@ function data(over: Partial<ForecastData> = {}): ForecastData {
     inputs: new Map([[2026, { wage_eur: 0, wage_tax_withheld_eur: 0, lijfrente_eur: 0, prepaid_eur: 0, days_off: 0, starters_eligible: true }]]),
     params: new Map([[2026, p]]),
     holidays: [],
-    settings: { hours_per_day: 8, monthly_spending_eur: 3000, invest_monthly_eur: 2000, dga_salary_eur: 75000, bv_annual_costs_eur: 3000, reserve_buffer_pct: 0.05, horizon_months: 12 },
+    settings: { hours_per_day: 8, monthly_spending_eur: 3000, invest_monthly_eur: 2000, dga_salary_eur: 75000, bv_annual_costs_eur: 3000, reserve_buffer_pct: 0.05, horizon_months: 12, plan_next_year_months: 6 },
+    overrides: [],
     ...over,
   };
 }
@@ -151,4 +152,47 @@ Deno.test("bv: salary below the legal minimum is raised", () => {
 Deno.test("closed year: reserve is the full year's tax less what was paid", () => {
   const r = closedYearReserve(data({ inputs: new Map([[2026, { wage_eur: 0, wage_tax_withheld_eur: 0, lijfrente_eur: 0, prepaid_eur: 10000, days_off: 0, starters_eligible: true }]]) }), 2026)!;
   assertAlmostEquals(r.reserve_eur, (r.figures.total_due - 10000) * 1.05, 0.02);
+});
+
+Deno.test("plan: invoiced months from invoices, the rest from the calendar, six months into next year", () => {
+  const f = buildForecast(data());
+  assertEquals(f.plan.length, 18);
+  assertEquals(f.plan[0].month, "2026-01");
+  assertEquals(f.plan[f.plan.length - 1].month, "2027-06");
+  const oct = f.plan.find((m) => m.month === "2026-10")!;
+  assertEquals([oct.status, oct.source, oct.hours, oct.revenue_eur, oct.invoice_numbers], ["invoiced", "invoice", 160, 16000, ["T-10"]]);
+  // No holidays in the fixture: November has 21 weekdays, December 23.
+  const nov = f.plan.find((m) => m.month === "2026-11")!;
+  assertEquals([nov.status, nov.source, nov.working_days, nov.hours, nov.revenue_eur], ["projected", "model", 21, 168, 16800]);
+  assertEquals(f.plan.find((m) => m.month === "2026-12")!.hours, 184);
+});
+
+Deno.test("plan: your days for a month replace the model there and in the year's tax", () => {
+  const base = buildForecast(data());
+  const f = buildForecast(data({ overrides: [{ month: "2026-12", days: 22, hours: null, note: "22 days at 8" }] }));
+  const dec = f.plan.find((m) => m.month === "2026-12")!;
+  assertEquals([dec.source, dec.days, dec.model_hours, dec.hours, dec.revenue_eur, dec.note], ["edited", 22, 184, 176, 17600, "22 days at 8"]);
+  assertEquals(f.remaining!.hours, 168 + 176);
+  assertAlmostEquals(base.year_end.revenue_eur - f.year_end.revenue_eur, 800, 0.01);
+  const decPay = f.months.find((m) => m.month === "2026-12" && m.status === "projected")!;
+  assertEquals(decPay.hours, 176);
+});
+
+Deno.test("plan: hours set for a month next year flow into next year's figures", () => {
+  const base = buildForecast(data());
+  const f = buildForecast(data({ overrides: [{ month: "2027-01", days: null, hours: 100, note: null }] }));
+  const jan = f.plan.find((m) => m.month === "2027-01")!;
+  assertEquals([jan.source, jan.hours], ["edited", 100]);
+  assertAlmostEquals(base.next_year!.figures.hours - f.next_year!.figures.hours, jan.model_hours - 100, 0.01);
+});
+
+Deno.test("plan: an invoice wins over an edit for the same month", () => {
+  const f = buildForecast(data({ overrides: [{ month: "2026-10", days: 5, hours: null, note: null }] }));
+  const oct = f.plan.find((m) => m.month === "2026-10")!;
+  assertEquals([oct.source, oct.hours], ["invoice", 160]);
+});
+
+Deno.test("plan: no months of next year when the setting is zero", () => {
+  const f = buildForecast(data({ settings: { ...data().settings, plan_next_year_months: 0 } }));
+  assertEquals(f.plan[f.plan.length - 1].month, "2026-12");
 });

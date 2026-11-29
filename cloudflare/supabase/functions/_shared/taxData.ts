@@ -89,15 +89,16 @@ function yearBooks(data: TaxData, year: number, p: FiscalParams | undefined): Ye
 export async function loadForecastData(db: SupabaseClient, cfg: AppConfig, userId: string, today: string, data: TaxData, params: Map<number, FiscalParams>): Promise<ForecastData> {
   const year = Number(today.slice(0, 4));
   const region = calendarRegion(data);
-  const [inputs, settings, budgets, holidays] = await Promise.all([
+  const [inputs, settings, budgets, holidays, overrides] = await Promise.all([
     db.from("nx_tax_year_inputs").select("year, wage_gross_eur, wage_tax_withheld_eur, lijfrente_eur, prepaid_eur, days_off, startersaftrek_eligible").eq("user_id", userId),
     db.from("nx_user_settings").select("key, value").eq("user_id", userId),
     db.from("nx_budgets").select("category, monthly_amount, valid_from").eq("user_id", userId).lte("valid_from", today).order("valid_from", { ascending: false }),
     region
       ? db.from("public_holidays").select("holiday_date, name").eq("region_code", region).gte("holiday_date", `${year - 1}-01-01`).lte("holiday_date", `${year + 1}-12-31`)
       : Promise.resolve({ data: [] as Holiday[], error: null }),
+    db.from("nx_forecast_overrides").select("month, days, hours, note").eq("user_id", userId),
   ]);
-  for (const r of [inputs, settings, budgets]) if (r.error) throw new Error(r.error.message);
+  for (const r of [inputs, settings, budgets, overrides]) if (r.error) throw new Error(r.error.message);
 
   const own = new Map((settings.data ?? []).map((s) => [s.key as string, s.value as string]));
   const setting = (key: string): number | null => {
@@ -146,6 +147,10 @@ export async function loadForecastData(db: SupabaseClient, cfg: AppConfig, userI
       bv_annual_costs_eur: setting("bv.annual_costs_eur"),
       reserve_buffer_pct: need(cfg, "tax_agent.reserve_buffer_pct"),
       horizon_months: need(cfg, "forecast.horizon_months"),
+      plan_next_year_months: need(cfg, "forecast.plan_next_year_months"),
     },
+    overrides: (overrides.data ?? []).map((o) => ({
+      month: o.month as string, days: o.days == null ? null : Number(o.days), hours: o.hours == null ? null : Number(o.hours), note: (o.note as string | null) ?? null,
+    })),
   };
 }
