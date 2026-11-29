@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
-import { loadInvoices, loadParams } from './nexus'
+import { callNexus, loadInvoices, loadParams } from './nexus'
+import type { PlanMonth } from './forecastPlan'
 import { billableVsInvoiced } from './time'
 import { CONFIG_KEYS, type ForecastConfig, type ForecastInvoice, configFromRows } from './forecast'
 
@@ -34,4 +35,29 @@ export async function loggedBillableHours(from: string, toExclusive: string): Pr
   if (from >= toExclusive) return 0
   const rows = await billableVsInvoiced(from, toExclusive)
   return rows.reduce((s, r) => s + r.logged_hours, 0)
+}
+
+/** The engine's forecast: the monthly plan, refreshed on every call. */
+export async function loadPlan(): Promise<{ plan: PlanMonth[]; hoursPerDay: number | null; eurPerHour: number | null; warnings: string[] }> {
+  const r = await callNexus<{ forecast: { plan?: PlanMonth[]; hours_per_day: number | null; rate: { eur_per_hour: number } | null; warnings: { message: string; severity: string }[] } }>('forecast')
+  const f = r.forecast
+  return {
+    plan: f.plan ?? [],
+    hoursPerDay: f.hours_per_day,
+    eurPerHour: f.rate?.eur_per_hour ?? null,
+    warnings: (f.warnings ?? []).filter((w) => w.severity !== 'info').map((w) => w.message),
+  }
+}
+
+/** Your days or hours for a month; the other is left to follow from it. */
+export async function saveOverride(month: string, edit: { days: number | null; hours: number | null }): Promise<void> {
+  const { error } = await supabase.from('nx_forecast_overrides')
+    .upsert({ month, days: edit.days, hours: edit.hours, updated_at: new Date().toISOString() }, { onConflict: 'user_id,month' })
+  if (error) throw new Error(error.message)
+}
+
+/** Puts a month back on the model. */
+export async function clearOverride(month: string): Promise<void> {
+  const { error } = await supabase.from('nx_forecast_overrides').delete().eq('month', month)
+  if (error) throw new Error(error.message)
 }

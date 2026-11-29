@@ -41,6 +41,16 @@ export interface PlanSettings {
   bv_annual_costs_eur: number | null;
   reserve_buffer_pct: number;
   horizon_months: number;
+  /** How many months of next year the monthly plan shows. */
+  plan_next_year_months: number;
+}
+
+/** Your own figure for a month the model gets wrong: days worked or hours billed. */
+export interface MonthOverride {
+  month: string;
+  days: number | null;
+  hours: number | null;
+  note: string | null;
 }
 
 export interface ForecastData {
@@ -52,6 +62,7 @@ export interface ForecastData {
   params: Map<number, FiscalParams>;
   holidays: Holiday[];
   settings: PlanSettings;
+  overrides: MonthOverride[];
 }
 
 export interface WhatIf {
@@ -83,6 +94,25 @@ export interface WorkMonth {
   status: "projected" | "invoiced";
   /** What this invoice adds to its year's tax bill. */
   tax_eur: number;
+}
+
+/** One month of the plan: billed from its invoices, or modelled from the
+ *  calendar, or your own days or hours where you corrected the model. */
+export interface PlanMonth {
+  month: string;
+  status: "invoiced" | "projected" | "none";
+  source: "invoice" | "model" | "edited" | "none";
+  working_days: number;
+  days_off: number;
+  /** Days you set for the month, when you did. */
+  days: number | null;
+  /** What the calendar model gives, so an edit can be compared and undone. */
+  model_hours: number;
+  hours: number;
+  eur_per_hour: number | null;
+  revenue_eur: number;
+  invoice_numbers: string[];
+  note: string | null;
 }
 
 export interface CashMonth {
@@ -123,6 +153,8 @@ export interface Forecast {
   marginal: { revenue: number; cost: number };
   timeline: { file_before: string; interest_from: string; interest_rate: number } | null;
   months: WorkMonth[];
+  /** Month by month from January to the plan's end next year. */
+  plan: PlanMonth[];
   cash: CashMonth[];
   next_year: NextYear | null;
   warnings: Warning[];
@@ -227,6 +259,15 @@ function workMonths(from: string, to: string, daysOff: number, holidays: Holiday
   return out;
 }
 
+/** A month's hours: working days less days off, times the hours per day,
+ *  unless you set the month's days or hours yourself. */
+export function monthHours(m: { working_days: number; days_off: number }, hoursPerDay: number, o?: MonthOverride): { hours: number; model_hours: number; source: "model" | "edited" } {
+  const model = round2(Math.max(0, m.working_days - m.days_off) * hoursPerDay);
+  if (o?.hours != null) return { hours: round2(Math.max(0, o.hours)), model_hours: model, source: "edited" };
+  if (o?.days != null) return { hours: round2(Math.max(0, o.days) * hoursPerDay), model_hours: model, source: "edited" };
+  return { hours: model, model_hours: model, source: "model" };
+}
+
 /** Tax each invoice adds to its year, in billing order: the difference in the
  *  year's total due before and after it. */
 function taxIncrements(revenues: number[], base: YearCase, p: FiscalParams): number[] {
@@ -304,9 +345,10 @@ export function buildForecast(data: ForecastData, whatIf: WhatIf = {}): Forecast
   const from = billedThrough ? addDays(billedThrough, 1) : `${year}-01-01`;
   const canProject = rate != null && hoursPerDay != null && from <= yearEndDay;
   const thisYearMonths = canProject ? workMonths(from, yearEndDay, inputs.days_off, data.holidays) : [];
+  const overrides = new Map((data.overrides ?? []).map((o) => [o.month, o]));
   const projected = thisYearMonths.map((m) => {
-    const hours = round2(Math.max(0, m.working_days - m.days_off) * hoursPerDay!);
-    return { ...m, hours, revenue: round2(hours * rate!.eur_per_hour) };
+    const h = monthHours(m, hoursPerDay!, overrides.get(m.month));
+    return { ...m, ...h, revenue: round2(h.hours * rate!.eur_per_hour) };
   });
   const remaining = canProject ? {
     from, to: yearEndDay,
@@ -377,8 +419,9 @@ export function buildForecast(data: ForecastData, whatIf: WhatIf = {}): Forecast
     const ny = year + 1;
     const nyInputs = data.inputs.get(ny) ?? { ...NO_INPUTS };
     const nyMonths = workMonths(`${ny}-01-01`, `${ny}-12-31`, nyInputs.days_off, data.holidays);
-    const nyRevenues = nyMonths.map((m) => round2(Math.max(0, m.working_days - m.days_off) * hoursPerDay * rate.eur_per_hour));
-    const nyHours = nyMonths.reduce((s, m) => s + Math.max(0, m.working_days - m.days_off) * hoursPerDay, 0);
+    const nyPlanned = nyMonths.map((m) => monthHours(m, hoursPerDay, overrides.get(m.month)));
+    const nyRevenues = nyPlanned.map((h) => round2(h.hours * rate.eur_per_hour));
+    const nyHours = nyPlanned.reduce((s, h) => s + h.hours, 0);
     // Business costs run at this year's level; nothing is depreciated or invested yet.
     const nyCase: YearCase = { revenue: nyRevenues.reduce((s, r) => s + r, 0), costs: books.costs_eur, depreciation: 0, kia: 0, hours: nyHours, inputs: nyInputs };
     const np = nextChosen.params;
@@ -390,7 +433,7 @@ export function buildForecast(data: ForecastData, whatIf: WhatIf = {}): Forecast
     if (lag != null) {
       nyMonths.forEach((m, k) => months.push({
         month: m.month, working_days: m.working_days, days_off: m.days_off,
-        hours: round2(Math.max(0, m.working_days - m.days_off) * hoursPerDay), revenue_eur: nyRevenues[k],
+        hours: nyPlanned[k].hours, revenue_eur: nyRevenues[k],
         invoice_date: monthEnd(`${m.month}-01`), payment_date: addDays(monthEnd(`${m.month}-01`), lag),
         invoice_number: null, status: "projected", tax_eur: nyTax[k],
       }));
@@ -411,6 +454,55 @@ export function buildForecast(data: ForecastData, whatIf: WhatIf = {}): Forecast
       days_off: round2(nyMonths.reduce((s, m) => s + m.days_off, 0)),
       figures: nyFigures, monthly_set_aside_eur: round2(Math.max(0, nyFigures.to_pay) / 12), structures,
     };
+  }
+
+  // The monthly plan: invoiced months from their invoices, the rest from the
+  // calendar model or your own figures, to the plan's end next year.
+  const planEnd = addMonths(`${year + 1}-01`, Math.max(0, data.settings.plan_next_year_months) - 1);
+  const byService = new Map<string, { hours: number; revenue: number; numbers: string[] }>();
+  yearInvoices.forEach((inv, k) => {
+    const m = (inv.period_start ?? inv.issued_date).slice(0, 7);
+    const b = byService.get(m) ?? { hours: 0, revenue: 0, numbers: [] };
+    b.hours += inv.hours ?? 0;
+    b.revenue += billedRevenues[k];
+    if (inv.invoice_number) b.numbers.push(inv.invoice_number);
+    byService.set(m, b);
+  });
+  const modelled = new Map<string, { working_days: number; days_off: number; hours: number; model_hours: number; source: "model" | "edited" }>();
+  projected.forEach((m) => modelled.set(m.month, m));
+  if (rate && hoursPerDay != null) {
+    const ny = year + 1;
+    const nyDaysOff = (data.inputs.get(ny) ?? NO_INPUTS).days_off;
+    for (const m of workMonths(`${ny}-01-01`, `${ny}-12-31`, nyDaysOff, data.holidays)) {
+      if (m.month > planEnd) break;
+      modelled.set(m.month, { ...m, ...monthHours(m, hoursPerDay, overrides.get(m.month)) });
+    }
+  }
+  const plan: PlanMonth[] = [];
+  if (data.settings.plan_next_year_months >= 0) {
+    for (let month = `${year}-01`; month <= planEnd; month = addMonths(month, 1)) {
+      const billed = byService.get(month);
+      const model = modelled.get(month);
+      const o = overrides.get(month);
+      if (billed) {
+        plan.push({
+          month, status: "invoiced", source: "invoice", working_days: model?.working_days ?? 0, days_off: model?.days_off ?? 0, days: null,
+          model_hours: model?.model_hours ?? 0, hours: round2(billed.hours), eur_per_hour: billed.hours > 0 ? round2(billed.revenue / billed.hours) : null,
+          revenue_eur: round2(billed.revenue), invoice_numbers: billed.numbers, note: null,
+        });
+      } else if (model && rate) {
+        plan.push({
+          month, status: "projected", source: model.source, working_days: model.working_days, days_off: model.days_off,
+          days: o?.days ?? null, model_hours: model.model_hours, hours: model.hours, eur_per_hour: rate.eur_per_hour,
+          revenue_eur: round2(model.hours * rate.eur_per_hour), invoice_numbers: [], note: o?.note ?? null,
+        });
+      } else {
+        plan.push({
+          month, status: "none", source: "none", working_days: 0, days_off: 0, days: null, model_hours: 0, hours: 0,
+          eur_per_hour: null, revenue_eur: 0, invoice_numbers: [], note: null,
+        });
+      }
+    }
   }
 
   // Cash by month from this month: payments in, the tax share, living costs
@@ -449,6 +541,7 @@ export function buildForecast(data: ForecastData, whatIf: WhatIf = {}): Forecast
     marginal,
     timeline: interest ? { file_before: `${year + 1}-${interest.file_before}`, interest_from: `${year + 1}-${interest.interest_from}`, interest_rate: interest.rate } : null,
     months: months.filter((m) => m.payment_date >= today && m.payment_date <= horizonEnd).sort((a, b) => a.payment_date.localeCompare(b.payment_date)),
+    plan,
     cash,
     next_year: nextYear,
     warnings,
