@@ -12,6 +12,10 @@
 // POST { action: "run" }                                 signed in: the daily run now
 // POST { action: "receipt_photo", path }                 signed in: a receipt photo in the documents bucket
 // POST { action: "close_month", month }                  signed in: month = YYYY-MM-01
+//
+// When spend_reader's provider is the Claude batch (no API key), each reading
+// is queued in model_jobs instead and applySpendReading stores it in
+// nx_receipts once the batch answers; the next daily run matches it.
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminClient, authorize, requireEnv } from "../_shared/client.ts";
 import { asRun } from "../_shared/harness.ts";
@@ -20,7 +24,8 @@ import { json, preflight } from "../_shared/cors.ts";
 import { claimState, connections, markConnection, redirectUri, saveConnection, signState } from "../_shared/connect.ts";
 import { googleAccessToken } from "../_shared/collectors.ts";
 import { Google } from "../_shared/google.ts";
-import { type ContentBlock, type Structured, structuredFor } from "../_shared/llm.ts";
+import { type ContentBlock, isBatchProvider, type Structured, structuredFor } from "../_shared/llm.ts";
+import { type JobFile, jobExists, queueModelJob, subjectId } from "../_shared/modelBatch.ts";
 import {
   applyCalls, type CallRule, cancelUpdates, cleanReading, detectRecurring, foodSplit, type Item, matchReceipt, matchTap,
   type Reading, receiptInTime, type SpendLine, staleRecurring, stopAlerts, stopLists,
@@ -88,9 +93,14 @@ const READ_TOOL = {
   },
 };
 
-interface Reader { llm: Structured; system: string }
+/** batch: the provider is the Claude batch, so readings are queued, not called. */
+interface Reader { llm: Structured; system: string; batch: boolean }
 
-async function reader(db: SupabaseClient): Promise<Reader> {
+/** The batch job kind for a reading, and the subject it is keyed on. */
+const READ_JOB = "spend_reading";
+const READ_SUBJECT = "nx_receipts";
+
+export async function reader(db: SupabaseClient): Promise<Reader> {
   const { data: a, error } = await db.from("agent_configs")
     .select("system_prompt, llm_provider, llm_model, max_tokens, temperature, enabled").eq("agent_id", "spend_reader").single();
   if (error || !a) throw new Error("agent_configs spend_reader is missing");
@@ -98,12 +108,15 @@ async function reader(db: SupabaseClient): Promise<Reader> {
   return {
     llm: structuredFor({ provider: a.llm_provider, model: a.llm_model, maxTokens: a.max_tokens, temperature: Number(a.temperature) }),
     system: a.system_prompt,
+    batch: await isBatchProvider(a.llm_provider, db),
   };
 }
 
+const readSystem = (r: Reader, staples: string[]) => `${r.system}\n\nStaples: ${staples.join(", ")}.`;
+
 async function read(r: Reader, staples: string[], content: ContentBlock[]): Promise<Reading> {
   const res = await r.llm<Record<string, unknown>>(
-    `${r.system}\n\nStaples: ${staples.join(", ")}.`,
+    readSystem(r, staples),
     content,
     READ_TOOL,
   );
@@ -111,6 +124,51 @@ async function read(r: Reader, staples: string[], content: ContentBlock[]): Prom
 }
 
 // ------------------------------------------------------------ mailbox -------
+
+/** Where a reading lands: one nx_receipts row per source and external id. */
+interface ReadingContext { source: "gmail" | "photo"; external_id: string; received_at: string | null; apple: boolean }
+
+/** Queues one reading for the Claude batch, unless one for the same message
+ *  or photo is already waiting. Returns the job id, or null when waiting. */
+export async function queueReading(db: SupabaseClient, userId: string, r: Reader, staples: string[], input: string, files: JobFile[], c: ReadingContext): Promise<string | null> {
+  const subject = { table: READ_SUBJECT, id: await subjectId(`${c.source}:${c.external_id}`) };
+  if (await jobExists(db, userId, READ_JOB, subject, ["pending"])) return null;
+  return await queueModelJob(db, {
+    userId, agentId: "spend_reader", runId: null, kind: READ_JOB, subject,
+    system: readSystem(r, staples), input, tool: READ_TOOL, files, context: { ...c },
+  });
+}
+
+/** The nx_receipts row for one reading. */
+function receiptRow(userId: string, reading: Reading, c: ReadingContext, now: string) {
+  if (c.source === "gmail") {
+    const kind = c.apple ? "apple" : reading.kind;
+    return {
+      user_id: userId, source: "gmail", external_id: c.external_id, received_at: c.received_at ?? now, kind,
+      merchant: kind === "apple" ? "Apple" : reading.merchant, total: reading.total, currency: reading.currency,
+      order_date: reading.date ?? (c.received_at ?? now).slice(0, 10), items: reading.items,
+      match_status: kind === "other" ? "ignored" : "unmatched",
+    };
+  }
+  return {
+    user_id: userId, source: "photo", external_id: c.external_id, received_at: c.received_at ?? now,
+    kind: reading.kind === "apple" ? "other" : reading.kind, merchant: reading.merchant, total: reading.total, currency: reading.currency,
+    order_date: reading.date ?? now.slice(0, 10), items: reading.items, match_status: reading.kind === "other" ? "ignored" : "unmatched",
+  };
+}
+
+/** Applies a batch reading: the same clean-up as a direct call, then the
+ *  nx_receipts row. An order mail read once stays as it was; a photo read
+ *  again replaces its row, as a direct read does. */
+export async function applySpendReading(db: SupabaseClient, job: { user_id: string; context: Record<string, unknown> }, value: unknown) {
+  const c = job.context as unknown as ReadingContext;
+  if (c?.source !== "gmail" && c?.source !== "photo") throw new Error("the job has no reading context");
+  const reading = cleanReading(value as Record<string, unknown>);
+  const { error } = await db.from("nx_receipts").upsert(receiptRow(job.user_id, reading, c, new Date().toISOString()),
+    { onConflict: "user_id,source,external_id", ignoreDuplicates: c.source === "gmail" });
+  if (error) throw new Error(`nx_receipts: ${error.message}`);
+  return { source: c.source, kind: reading.kind, items: reading.items.length };
+}
 
 async function mailToken(db: SupabaseClient, cfg: AppConfig, userId: string): Promise<{ token: string; cursor: Record<string, unknown> } | null> {
   const { data: c } = await db.from("integration_connections").select("id, provider, vault_secret_id, settings, cursor, status")
@@ -142,16 +200,22 @@ async function readMail(db: SupabaseClient, cfg: AppConfig, userId: string, rd: 
     const apple = new RegExp(text(cfg, "spend.apple_sender_pattern"), "i");
     let r: Reader | null = null;
     for (const id of ids.filter((x) => !known.has(x))) {
-      const msg = await g.message(id);
       r ??= await rd();
-      const reading = await read(r, staples, [{ type: "text", text: `From: ${msg.from}\nSubject: ${msg.subject}\nReceived: ${msg.receivedAt}\n\n${msg.text.slice(0, 12_000)}` }]);
-      const kind = apple.test(msg.from) ? "apple" : reading.kind;
-      await db.from("nx_receipts").upsert({
-        user_id: userId, source: "gmail", external_id: id, received_at: msg.receivedAt, kind,
-        merchant: kind === "apple" ? "Apple" : reading.merchant, total: reading.total, currency: reading.currency,
-        order_date: reading.date ?? msg.receivedAt.slice(0, 10), items: reading.items,
-        match_status: kind === "other" ? "ignored" : "unmatched",
-      }, { onConflict: "user_id,source,external_id", ignoreDuplicates: true });
+      const c: ReadingContext = { source: "gmail", external_id: id, received_at: null, apple: false };
+      if (r.batch && await jobExists(db, userId, READ_JOB, { table: READ_SUBJECT, id: await subjectId(`gmail:${id}`) }, ["pending"])) {
+        m.mail_waiting_for_batch = (m.mail_waiting_for_batch ?? 0) + 1;
+        continue;
+      }
+      const msg = await g.message(id);
+      const mail = `From: ${msg.from}\nSubject: ${msg.subject}\nReceived: ${msg.receivedAt}\n\n${msg.text.slice(0, 12_000)}`;
+      Object.assign(c, { received_at: msg.receivedAt, apple: apple.test(msg.from) });
+      if (r.batch) {
+        if (await queueReading(db, userId, r, staples, mail, [], c)) m.mail_queued_for_batch = (m.mail_queued_for_batch ?? 0) + 1;
+        continue;
+      }
+      const reading = await read(r, staples, [{ type: "text", text: mail }]);
+      await db.from("nx_receipts").upsert(receiptRow(userId, reading, c, new Date().toISOString()),
+        { onConflict: "user_id,source,external_id", ignoreDuplicates: true });
       m.mail_read = (m.mail_read ?? 0) + 1;
     }
   }
@@ -557,16 +621,21 @@ export async function handler(req: Request): Promise<Response> {
         const dl = await db.storage.from(text(cfg, "storage.documents_bucket")).download(path);
         if (dl.error || !dl.data) return json({ error: "the photo did not arrive; try again" }, 404);
         const bytes = new Uint8Array(await dl.data.arrayBuffer());
+        const rd = await reader(db);
+        const staples = list<string[]>(mine, "food.staples");
+        const c: ReadingContext = { source: "photo", external_id: path, received_at: new Date().toISOString(), apple: false };
+        if (rd.batch) {
+          // The Claude batch reads the photo; it is stored in nx_receipts when the result is applied.
+          const files = [{ bucket: text(cfg, "storage.documents_bucket"), path, media_type: dl.data.type || "image/jpeg" }];
+          const job = await queueReading(db, userId, rd, staples, JSON.stringify({ receipt_photo: path }), files, c);
+          return json({ ok: true, queued_for_batch: true, job_id: job, already_waiting: job === null });
+        }
         let b64 = "";
         for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        const reading = await read(await reader(db), list<string[]>(mine, "food.staples"), [
+        const reading = await read(rd, staples, [
           { type: "image", source: { type: "base64", media_type: dl.data.type || "image/jpeg", data: btoa(b64) } },
         ]);
-        const { error } = await db.from("nx_receipts").upsert({
-          user_id: userId, source: "photo", external_id: path, received_at: new Date().toISOString(),
-          kind: reading.kind === "apple" ? "other" : reading.kind, merchant: reading.merchant, total: reading.total, currency: reading.currency,
-          order_date: reading.date ?? today(), items: reading.items, match_status: reading.kind === "other" ? "ignored" : "unmatched",
-        }, { onConflict: "user_id,source,external_id" });
+        const { error } = await db.from("nx_receipts").upsert(receiptRow(userId, reading, c, new Date().toISOString()), { onConflict: "user_id,source,external_id" });
         if (error) throw new Error(error.message);
         const m: Record<string, number> = {};
         const lines = await loadLines(db, mine, userId);

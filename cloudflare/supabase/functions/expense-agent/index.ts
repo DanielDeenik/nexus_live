@@ -7,12 +7,18 @@
 // POST { mode: "upload", path, kind }      one uploaded file in receipts/
 //        kind: "receipt" | "sales_invoice"
 // POST { mode: "backfill_time" }           DTrack time for every confirmed invoice of the caller
+//
+// When the agent's provider is the Claude batch (no API key), a document is
+// stored in the documents bucket and its reading is queued in model_jobs;
+// nexus/model-batch later hands the reading to applyExpenseReceipt or
+// applySalesInvoice, which run the same checks and booking as a direct call.
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminClient, authorize } from "../_shared/client.ts";
 import { loadConfig, need, type AppConfig } from "../_shared/config.ts";
 import { json, preflight } from "../_shared/cors.ts";
 import { eurRate } from "../_shared/fx.ts";
-import { callStructured, type ContentBlock, type LlmParams } from "../_shared/llm.ts";
+import { callStructured, type ContentBlock, isBatchProvider, type LlmParams } from "../_shared/llm.ts";
+import { type JobFile, jobExists, queueModelJob, ResultProblem, StaleJob, subjectId } from "../_shared/modelBatch.ts";
 import { AgentRun, openReview, sha256Hex, toBase64, type Trigger } from "../_shared/harness.ts";
 import { Annotation, END, START, StateGraph } from "npm:@langchain/langgraph@1.4.17";
 import {
@@ -104,6 +110,9 @@ function validReceipt(o: unknown, categories: string[]): o is ReceiptOut {
 
 // ---------------------------------------------------------------- helpers ---
 
+/** Where a document's evidence is kept in the documents bucket. */
+const evidencePathFor = (userId: string, year: string, hash: string, mediaType: string) => `${userId}/${year}/${hash}.${extOf(mediaType)}`;
+
 const vendorKey = (v: string | null) => (v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 40);
 const extOf = (mediaType: string) => ({ "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" } as Record<string, string>)[mediaType] ?? "bin";
 
@@ -115,9 +124,16 @@ interface Ctx {
   system: string;
   categories: string[];
   gateCfg: GateConfig;
+  /** The provider is the Claude batch: model work is queued, not called. */
+  batch: boolean;
 }
 
-async function loadCtx(db: SupabaseClient): Promise<Ctx> {
+/** Job kinds and subjects of the expense agent's batch work. */
+const RECEIPT_JOB = "expense_receipt";
+const SALES_JOB = "expense_sales_invoice";
+const DOCUMENT_SUBJECT = "expense_documents";
+
+export async function loadCtx(db: SupabaseClient): Promise<Ctx> {
   const cfg = await loadConfig(db);
   const { data: rows, error } = await db.from("tax_parameters").select("year, key, value, verified");
   if (error) throw new Error(`tax_parameters: ${error.message}`);
@@ -132,6 +148,7 @@ async function loadCtx(db: SupabaseClient): Promise<Ctx> {
     db, cfg, params, categories,
     llm: { provider: agent.llm_provider, model: agent.llm_model, maxTokens: agent.max_tokens, temperature: Number(agent.temperature) },
     system: agent.system_prompt,
+    batch: await isBatchProvider(agent.llm_provider, db),
     gateCfg: {
       autoBookMinConfidence: need(cfg, "expense_agent.auto_book_min_confidence"),
       autoBookMaxAmountEur: need(cfg, "expense_agent.auto_book_max_amount_eur"),
@@ -216,6 +233,24 @@ function receiptGraph(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc
   const { db, cfg } = ctx;
   let rules = new Map<string, VendorRule>();
   let p: FiscalParams | undefined;
+  let prepared = false;
+
+  // The owner's vendor rules and the fiscal year the document falls in.
+  const prepare = async () => {
+    if (prepared) return;
+    rules = await vendorRules(db, userId);
+    const year = Number((doc.received_at ?? "").slice(0, 4)) || new Date().getUTCFullYear();
+    p = ctx.params.get(year) ?? ctx.params.get(Math.max(...ctx.params.keys()));
+    if (!p) throw new Error("no fiscal parameters loaded");
+    prepared = true;
+  };
+
+  // The text part of what the model reads, next to the document itself.
+  const modelText = () => JSON.stringify({
+    source: doc.source, title: doc.title, email_text: doc.text ?? null,
+    fiscal_parameters: { year: p!.year, capitalisation_threshold_excl_vat: p!.capitalisationThreshold, limited_deductible: p!.limitedDeductible },
+    owner_vendor_rules: Object.fromEntries(rules),
+  });
 
   const dedupe = async (): Promise<Partial<RState>> => {
     const hash = doc.file ? await sha256Hex(doc.file.bytes) : doc.text ? await sha256Hex(new TextEncoder().encode(doc.text)) : null;
@@ -257,26 +292,14 @@ function receiptGraph(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc
   };
 
   const extract = async (st: RState): Promise<Partial<RState>> => {
-    if (st.attempts === 0) {
-      rules = await vendorRules(db, userId);
-      const year = Number((doc.received_at ?? "").slice(0, 4)) || new Date().getUTCFullYear();
-      p = ctx.params.get(year) ?? ctx.params.get(Math.max(...ctx.params.keys()));
-      if (!p) throw new Error("no fiscal parameters loaded");
-    }
+    await prepare();
     const content: ContentBlock[] = [];
     if (doc.file?.mediaType === "application/pdf") {
       content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: toBase64(doc.file.bytes) } });
     } else if (doc.file) {
       content.push({ type: "image", source: { type: "base64", media_type: doc.file.mediaType, data: toBase64(doc.file.bytes) } });
     }
-    content.push({
-      type: "text",
-      text: JSON.stringify({
-        source: doc.source, title: doc.title, email_text: doc.text ?? null,
-        fiscal_parameters: { year: p!.year, capitalisation_threshold_excl_vat: p!.capitalisationThreshold, limited_deductible: p!.limitedDeductible },
-        owner_vendor_rules: Object.fromEntries(rules),
-      }),
-    });
+    content.push({ type: "text", text: modelText() });
     const res = await run.step(`extract:${doc.external_id}:${st.attempts}`, () =>
       callStructured<ReceiptOut>(ctx.llm, ctx.system, content, receiptTool(ctx.categories)), {
       tolerate: true,
@@ -290,7 +313,40 @@ function receiptGraph(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc
     return { attempts: st.attempts + 1 };
   };
 
+  // The Claude batch reads the document instead: the file goes to the bucket,
+  // the reading is queued, and this document stops here until the result is
+  // applied. A document already waiting or answered is not queued again.
+  const queue = async (st: RState): Promise<Partial<RState>> => {
+    const subject = { table: DOCUMENT_SUBJECT, id: await subjectId(doc.external_id) };
+    if (await jobExists(db, userId, RECEIPT_JOB, subject, ["pending", "done"])) {
+      run.count("model_jobs_waiting");
+      return { done: true };
+    }
+    await prepare();
+    let evidencePath = uploadedPath ?? null;
+    const files: JobFile[] = [];
+    if (doc.file) {
+      if (!evidencePath && st.hash) {
+        evidencePath = evidencePathFor(userId, doc.received_at.slice(0, 4), st.hash, doc.file.mediaType);
+        const up = await db.storage.from(bucketName(cfg)).upload(evidencePath, doc.file.bytes, { contentType: doc.file.mediaType, upsert: true });
+        if (up.error) throw new Error(`store evidence: ${up.error.message}`);
+      }
+      if (evidencePath) files.push({ bucket: bucketName(cfg), path: evidencePath, media_type: doc.file.mediaType });
+    }
+    await queueModelJob(db, {
+      userId, agentId: "expense", runId: run.id, kind: RECEIPT_JOB, subject,
+      system: ctx.system, input: modelText(), tool: receiptTool(ctx.categories), files,
+      context: {
+        doc: { source: doc.source, external_id: doc.external_id, received_at: doc.received_at, title: doc.title },
+        hash: st.hash, evidence_path: evidencePath,
+      },
+    });
+    run.count("model_jobs_queued");
+    return { done: true };
+  };
+
   const classify = async (st: RState): Promise<Partial<RState>> => {
+    await prepare();
     let out = st.out;
     let extractionFailed = false;
     if (!out) {
@@ -344,7 +400,7 @@ function receiptGraph(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc
     // Keep the evidence. Uploaded files are already in the bucket.
     let evidencePath = uploadedPath ?? null;
     if (!evidencePath && doc.file && hash) {
-      evidencePath = `${userId}/${date.slice(0, 4)}/${hash}.${extOf(doc.file.mediaType)}`;
+      evidencePath = evidencePathFor(userId, date.slice(0, 4), hash, doc.file.mediaType);
       const up = await db.storage.from(bucketName(cfg)).upload(evidencePath, doc.file.bytes, { contentType: doc.file.mediaType, upsert: true });
       if (up.error) throw new Error(`store evidence: ${up.error.message}`);
     }
@@ -416,11 +472,14 @@ function receiptGraph(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc
     .addNode("dedupe", dedupe)
     .addNode("bank_payment", bankPayment)
     .addNode("extract", extract)
+    .addNode("queue", queue)
     .addNode("classify", classify)
     .addNode("persist", persist)
-    .addEdge(START, "dedupe")
-    .addConditionalEdges("dedupe", (st) => (st.done ? END : doc.source === "wise" && doc.hint ? "bank_payment" : "extract"), [END, "bank_payment", "extract"])
+    // A batch result arrives with its reading: straight to classify.
+    .addConditionalEdges(START, (st) => (st.out ? "classify" : "dedupe"), ["classify", "dedupe"])
+    .addConditionalEdges("dedupe", (st) => (st.done ? END : doc.source === "wise" && doc.hint ? "bank_payment" : ctx.batch ? "queue" : "extract"), [END, "bank_payment", "queue", "extract"])
     .addEdge("bank_payment", END)
+    .addEdge("queue", END)
     .addConditionalEdges("extract", (st) => (st.out || st.attempts >= need(cfg, "expense_agent.extract_attempts") ? "classify" : "extract"), ["classify", "extract"])
     .addConditionalEdges("classify", (st) => (st.route === "discard" ? END : "persist"), [END, "persist"])
     .addEdge("persist", END)
@@ -429,8 +488,29 @@ function receiptGraph(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc
 
 /** One retry when the model's answer fails validation. */
 
-async function processReceipt(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc, uploadedPath?: string) {
+export async function processReceipt(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc, uploadedPath?: string) {
   await receiptGraph(ctx, run, userId, doc, uploadedPath).invoke({});
+}
+
+interface ReceiptJobContext {
+  doc: Pick<CollectedDoc, "source" | "external_id" | "received_at" | "title">;
+  hash: string | null;
+  evidence_path: string | null;
+}
+
+/** Applies a batch reading of one document: the same receipt check as a direct
+ *  call, then classify and persist with the reading as the model's output.
+ *  A document booked since the job was queued is left alone. */
+export async function applyExpenseReceipt(db: SupabaseClient, job: { user_id: string; context: Record<string, unknown> }, value: unknown, run: AgentRun) {
+  const ctx = await loadCtx(db);
+  if (!validReceipt(value, ctx.categories)) {
+    throw new ResultProblem(["the reading fails the receipt check: category from the list, dates as YYYY-MM-DD, confidence and business_use_pct between 0 and 1, amounts as numbers"]);
+  }
+  const c = job.context as unknown as ReceiptJobContext;
+  if (!c?.doc?.external_id) throw new Error("the job has no document context");
+  if (await alreadyHave(db, job.user_id, c.hash, c.doc.external_id)) throw new StaleJob("the document is already in your expenses");
+  const end = await receiptGraph(ctx, run, job.user_id, { ...c.doc }, c.evidence_path ?? undefined).invoke({ out: value as ReceiptOut, hash: c.hash });
+  return { route: end.route, reasons: end.reasons, ...run.metrics };
 }
 
 // ---------------------------------------------------- sales invoice flow ----
@@ -447,24 +527,62 @@ function bucketName(cfg: AppConfig): string {
   return b;
 }
 
-async function processSalesInvoice(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc, path: string) {
-  const { db, cfg } = ctx;
+function salesPrompt(cfg: AppConfig): string {
   const prompt = cfg["expense_agent.sales_invoice_prompt"];
   if (!prompt) throw new Error("app_config expense_agent.sales_invoice_prompt is missing");
+  return prompt;
+}
+
+/** The deterministic check of a sales invoice reading. */
+function salesReadable(o: SalesOut | null | undefined): boolean {
+  const isDate = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  return !!o && typeof o.invoice_number === "string" && !!o.invoice_number.trim() && isDate(o.issued_date) &&
+    typeof o.amount === "number" && o.amount > 0 && typeof o.currency === "string" && /^[A-Z]{3}$/.test(o.currency) &&
+    typeof o.client === "string" && typeof o.confidence === "number" &&
+    (o.period_start == null || isDate(o.period_start)) && (o.period_end == null || isDate(o.period_end));
+}
+
+export async function processSalesInvoice(ctx: Ctx, run: AgentRun, userId: string, doc: CollectedDoc, path: string) {
+  const { db, cfg } = ctx;
+  const prompt = salesPrompt(cfg);
+  if (ctx.batch) {
+    // The Claude batch reads the uploaded file; it is already in the bucket.
+    const subject = { table: DOCUMENT_SUBJECT, id: await subjectId(`sales:${path}`) };
+    if (await jobExists(db, userId, SALES_JOB, subject, ["pending"])) { run.count("model_jobs_waiting"); return; }
+    await queueModelJob(db, {
+      userId, agentId: "expense", runId: run.id, kind: SALES_JOB, subject, system: prompt,
+      input: JSON.stringify({ document: path }), tool: salesInvoiceTool,
+      files: [{ bucket: bucketName(cfg), path, media_type: doc.file!.mediaType }], context: { path },
+    });
+    run.count("model_jobs_queued");
+    return;
+  }
   const res = await run.step("extract:sales_invoice", () => callStructured<SalesOut>(ctx.llm, prompt,
     [doc.file!.mediaType === "application/pdf"
       ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: toBase64(doc.file!.bytes) } }
       : { type: "image", source: { type: "base64", media_type: doc.file!.mediaType, data: toBase64(doc.file!.bytes) } }],
     salesInvoiceTool));
-  const o = res!.value;
   run.count("input_tokens", res!.usage.input_tokens);
-  const isDate = (d: unknown) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
-  if (!o || typeof o.invoice_number !== "string" || !o.invoice_number.trim() || !isDate(o.issued_date) ||
-      typeof o.amount !== "number" || !(o.amount > 0) || typeof o.currency !== "string" || !/^[A-Z]{3}$/.test(o.currency) ||
-      typeof o.client !== "string" || typeof o.confidence !== "number" ||
-      (o.period_start != null && !isDate(o.period_start)) || (o.period_end != null && !isDate(o.period_end))) {
-    throw new Error("sales invoice could not be read reliably; add it manually");
+  if (!salesReadable(res!.value)) throw new Error("sales invoice could not be read reliably; add it manually");
+  await bookSalesInvoice(ctx, run, userId, res!.value, path);
+}
+
+/** Applies a batch reading of an uploaded sales invoice: the same check and
+ *  booking as a direct call. */
+export async function applySalesInvoice(db: SupabaseClient, job: { user_id: string; context: Record<string, unknown> }, value: unknown, run: AgentRun) {
+  const ctx = await loadCtx(db);
+  const path = (job.context as { path?: string })?.path;
+  if (!path) throw new Error("the job has no document path");
+  if (!salesReadable(value as SalesOut)) {
+    throw new ResultProblem(["the reading fails the sales invoice check: invoice_number and client as text, issued_date and any period dates as YYYY-MM-DD, amount above 0, currency as a three letter code"]);
   }
+  await bookSalesInvoice(ctx, run, job.user_id, value as SalesOut, path);
+  return { ...run.metrics };
+}
+
+/** Books a checked sales invoice reading into the income ledger. */
+async function bookSalesInvoice(ctx: Ctx, run: AgentRun, userId: string, o: SalesOut, path: string) {
+  const { db, cfg } = ctx;
   const country = (o.client_country ?? "").toUpperCase();
   const home = (cfg["locale.primary_region"] ?? "").toUpperCase();
   const vat = o.vat_amount ?? 0;
