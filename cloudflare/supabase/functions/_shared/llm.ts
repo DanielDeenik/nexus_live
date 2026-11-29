@@ -121,7 +121,9 @@ export interface ToolSpec {
 export type Structured = <T>(system: string, content: ContentBlock[], tool: ToolSpec) => Promise<StructuredResult<T>>;
 
 interface ProviderSpec {
-  kind: "anthropic" | "openai";
+  /** batch: no API key here; the model work is queued in model_jobs and done
+   *  by the owner's scheduled Claude task through the nexus MCP server. */
+  kind: "anthropic" | "openai" | "batch";
   key_env: string;
   base_url?: string;
   omit_params?: string[];
@@ -141,9 +143,19 @@ async function providers(): Promise<Record<string, ProviderSpec>> {
   return providerCache;
 }
 
+/** True when the provider's model work goes to the batch queue instead of an API. */
+export async function isBatchProvider(provider: string): Promise<boolean> {
+  const spec = (await providers())[provider];
+  if (!spec) throw new Error(`No provider '${provider}' in app_config llm.providers`);
+  return spec.kind === "batch";
+}
+
 export async function chatModel(params: LlmParams): Promise<BaseChatModel> {
   const spec = (await providers())[params.provider];
   if (!spec) throw new Error(`No provider '${params.provider}' in app_config llm.providers`);
+  if (spec.kind === "batch") {
+    throw new Error(`Provider '${params.provider}' runs through the Claude batch, which this agent does not use yet; set its llm_provider in agent_configs to one with an API key`);
+  }
   const apiKey = getEnv(spec.key_env);
   if (!apiKey) throw new Error(`${spec.key_env} not set`);
   if (spec.kind === "anthropic") {

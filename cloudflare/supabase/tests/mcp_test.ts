@@ -45,6 +45,16 @@ async function world(): Promise<PGlite> {
     insert into cron.job_run_details values (10, 1, 'succeeded', now() - interval '2 hours'), (11, 1, 'failed', now() - interval '1 hour'),
       (12, 3, 'succeeded', now());`);
   await db.exec(read("migrations/20261128000004_agents_mcp.sql"));
+  await db.exec(`
+    create table profiles (id uuid primary key);
+    create table agent_configs (agent_id text primary key, llm_provider text, llm_model text, updated_at timestamptz);
+    insert into agent_configs values ('expense', 'anthropic', 'm', now()), ('tax_drafter', 'anthropic', 'm', now());`);
+  await db.query("insert into profiles values ($1), ($2)", [U, OTHER]);
+  await db.exec(read("migrations/20261129000002_model_batch.sql"));
+  await db.query(`insert into model_jobs (user_id, agent_id, kind, subject_table, subject_id, system_prompt, input, tool, status, created_at) values
+    ($1, 'tax_drafter', 'tax_warnings', 'tax_filings', gen_random_uuid(), 'You review a tax computation.', '{"figures":{}}', '{"name":"report_warnings","description":"d","input_schema":{"type":"object"}}', 'pending', now() - interval '2 hours'),
+    ($1, 'tax_drafter', 'tax_warnings', 'tax_filings', gen_random_uuid(), 'Older, answered.', '{}', '{"name":"report_warnings","description":"d","input_schema":{"type":"object"}}', 'done', now() - interval '3 hours'),
+    ($2, 'tax_drafter', 'tax_warnings', 'tax_filings', gen_random_uuid(), 'Someone else.', '{}', '{"name":"report_warnings","description":"d","input_schema":{"type":"object"}}', 'pending', now())`, [U, OTHER]);
   await db.query(`insert into agent_runs (user_id, agent_id, trigger, status, started_at, metrics) values
     ($1, 'expense', 'cron', 'succeeded', now() - interval '1 day', '{"docs": 3}'),
     ($1, 'expense', 'cron', 'partial', now() - interval '1 hour', '{"docs": 1, "step_errors": 1}'),
@@ -153,12 +163,12 @@ Deno.test("a run sends the agent's own body, and only the arguments its entry al
   assertThrows(() => runRequest({ ...tax, run_args: [] }, { user_id: OTHER }, BASE), Error, "takes no argument 'user_id'");
 });
 
-Deno.test("Claude Code sees four tools, three of them read only, and no tool that decides", async () => {
+Deno.test("Claude Code sees six tools, four of them read only, and no tool that decides", async () => {
   const db = await world();
   const r = await call(db, "tools/list");
   const tools = r.result.tools as { name: string; annotations?: { readOnlyHint?: boolean } }[];
-  assertEquals(tools.map((t) => t.name).sort(), ["agent_runs", "list_agents", "review_queue", "run_agent"]);
-  assertEquals(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name).sort(), ["agent_runs", "list_agents", "review_queue"]);
+  assertEquals(tools.map((t) => t.name).sort(), ["agent_runs", "list_agents", "model_jobs", "review_queue", "run_agent", "submit_model_result"]);
+  assertEquals(tools.filter((t) => t.annotations?.readOnlyHint).map((t) => t.name).sort(), ["agent_runs", "list_agents", "model_jobs", "review_queue"]);
   assert(!tools.some((t) => /approve|decide|reject/.test(t.name)));
   await db.close();
 });
@@ -227,5 +237,41 @@ Deno.test("schedules show only the registry's jobs, and nothing without a sign-i
   assertEquals((mine.data as { jobname: string }[]).map((j) => j.jobname).sort(), ["nexus-expense-agent", "nexus-tax-agent"]);
   const none = await asUser(db, null).rpc("nx_agent_schedules");
   assertEquals(none.data, []);
+  await db.close();
+});
+
+Deno.test("model_jobs hands the batch your pending work with its prompt and schema, nobody else's", async () => {
+  const db = await world();
+  const o = toolText(await call(db, "tools/call", { name: "model_jobs", arguments: {} }));
+  assertEquals(o.pending.map((j: { system_prompt: string }) => j.system_prompt), ["You review a tax computation."]);
+  assertEquals(o.pending[0].tool.name, "report_warnings");
+  assertEquals(o.pending[0].input, '{"figures":{}}');
+  await db.close();
+});
+
+Deno.test("submit_model_result sends the result to the batch route with your own sign-in", async () => {
+  const db = await world();
+  const sent: Sent[] = [];
+  const job = "33333333-3333-4333-8333-333333333333";
+  const r = await call(db, "tools/call", { name: "submit_model_result", arguments: { job_id: job, result: { warnings: [] } } }, sent);
+  assert(!r.result.isError);
+  assertEquals(sent[0].url, `${BASE}/nexus/model-batch`);
+  assertEquals(JSON.parse(String(sent[0].init.body)), { job_id: job, result: { warnings: [] } });
+  assertEquals((sent[0].init.headers as Record<string, string>).Authorization, BEARER);
+  const refused = await call(db, "tools/call", { name: "submit_model_result", arguments: { job_id: job, result: {} } }, [], 422);
+  assert(refused.result.isError);
+  await db.close();
+});
+
+Deno.test("the batch migration moves the tax drafter to the batch and keeps one pending job per subject", async () => {
+  const db = await world();
+  assertEquals((await db.query<{ llm_provider: string }>("select llm_provider from agent_configs where agent_id = 'tax_drafter'")).rows[0].llm_provider, "claude_batch");
+  const subject = "44444444-4444-4444-8444-444444444444";
+  const add = () => db.query(`insert into model_jobs (user_id, agent_id, kind, subject_table, subject_id, system_prompt, input, tool)
+    values ($1, 'tax_drafter', 'tax_warnings', 'tax_filings', $2, 's', 'i', '{}')`, [U, subject]);
+  await add();
+  let refused = false;
+  try { await add(); } catch { refused = true; }
+  assert(refused, "a second pending job for the same subject was accepted");
   await db.close();
 });

@@ -9,7 +9,8 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminClient, authorize } from "../_shared/client.ts";
 import { loadConfig, need, type AppConfig } from "../_shared/config.ts";
 import { json, preflight } from "../_shared/cors.ts";
-import { callStructured } from "../_shared/llm.ts";
+import { callStructured, isBatchProvider, type ToolSpec } from "../_shared/llm.ts";
+import { queueModelJob, StaleJob } from "../_shared/modelBatch.ts";
 import { AgentRun, openReview, sha256Hex, type Trigger } from "../_shared/harness.ts";
 import { Annotation, END, START, StateGraph } from "npm:@langchain/langgraph@1.4.17";
 import { backfillInvoiceFx, loadForecastData, loadParams, loadTaxData, type TaxData } from "../_shared/taxData.ts";
@@ -40,19 +41,80 @@ function baseWarnings(p: FiscalParams, data: TaxData, periodStart: string, perio
   return w;
 }
 
-async function modelWarnings(db: SupabaseClient, run: AgentRun, figures: unknown, warnings: Warning[]): Promise<Warning[]> {
+/** The result the tax drafter returns, whether called directly or through the batch. */
+export const WARNINGS_TOOL: ToolSpec = {
+  name: "report_warnings", description: "Plain-language warnings for the owner.",
+  input_schema: { type: "object", required: ["warnings"], properties: { warnings: { type: "array", items: { type: "object", required: ["code", "severity", "message"], properties: { code: { type: "string" }, severity: { type: "string", enum: ["info", "warn", "block"] }, message: { type: "string" } } } } } },
+};
+
+/** The model's warnings as stored: valid ones only, codes marked ai_. The
+ *  model may add context but never relaxes a deterministic block. */
+export function modelWarningsFrom(value: { warnings?: unknown } | null | undefined): Warning[] {
+  const list = Array.isArray(value?.warnings) ? value!.warnings as Warning[] : [];
+  return list.filter((x) => x && ["info", "warn", "block"].includes(x.severity) && typeof x.message === "string" && typeof x.code === "string")
+    .map((x) => ({ code: `ai_${x.code}`, severity: x.severity, message: x.message }));
+}
+
+/** Warnings with the model's part replaced: deterministic ones kept, ai_ ones swapped. */
+export function withModelWarnings(existing: Warning[] | null | undefined, model: Warning[]): Warning[] {
+  return [...(existing ?? []).filter((w) => !w.code.startsWith("ai_")), ...model];
+}
+
+type ModelPart = { warnings: Warning[]; defer?: { system: string; input: string } };
+
+async function modelWarnings(db: SupabaseClient, run: AgentRun, figures: unknown, warnings: Warning[]): Promise<ModelPart> {
   const { data: agent } = await db.from("agent_configs").select("system_prompt, llm_provider, llm_model, max_tokens, temperature, enabled").eq("agent_id", "tax_drafter").single();
-  if (!agent?.enabled) return [];
+  if (!agent?.enabled) return { warnings: [] };
+  const input = JSON.stringify({ figures, deterministic_warnings: warnings });
+  if (await isBatchProvider(agent.llm_provider)) {
+    // No API key: the scheduled Claude batch writes these warnings later.
+    await run.step("drafter:warnings", async () => ({ queued_for_batch: true }), { summarize: (r) => r });
+    return { warnings: [], defer: { system: agent.system_prompt, input } };
+  }
   const res = await run.step("drafter:warnings", () => callStructured<{ warnings: Warning[] }>(
     { provider: agent.llm_provider, model: agent.llm_model, maxTokens: agent.max_tokens, temperature: Number(agent.temperature) },
     agent.system_prompt,
-    [{ type: "text", text: JSON.stringify({ figures, deterministic_warnings: warnings }) }],
-    {
-      name: "report_warnings", description: "Plain-language warnings for the owner.",
-      input_schema: { type: "object", required: ["warnings"], properties: { warnings: { type: "array", items: { type: "object", required: ["code", "severity", "message"], properties: { code: { type: "string" }, severity: { type: "string", enum: ["info", "warn", "block"] }, message: { type: "string" } } } } } },
-    }), { tolerate: true });
-  // The model may add context but never relaxes a deterministic block.
-  return (res?.value.warnings ?? []).filter((x) => ["info", "warn", "block"].includes(x.severity) && typeof x.message === "string").map((x) => ({ ...x, code: `ai_${x.code}` }));
+    [{ type: "text", text: input }],
+    WARNINGS_TOOL), { tolerate: true });
+  return { warnings: modelWarningsFrom(res?.value) };
+}
+
+/** Saves a draft with the model's warnings, and queues them for the batch when
+ *  the drafter has no API key. */
+async function draftWithWarnings(db: SupabaseClient, run: AgentRun, userId: string, kind: string, label: string, start: string, end: string, figures: Record<string, unknown>, warnings: Warning[]) {
+  const model = await modelWarnings(db, run, figures, warnings);
+  const subject = await saveDraft(db, run, userId, kind, label, start, end, figures, [...warnings, ...model.warnings], !!model.defer);
+  if (model.defer && subject) {
+    await queueModelJob(db, {
+      userId, agentId: "tax_drafter", runId: run.id, kind: "tax_warnings", subject,
+      system: model.defer.system, input: model.defer.input, tool: WARNINGS_TOOL,
+    });
+    run.count("model_jobs_queued");
+  }
+}
+
+/** Applies batch warnings to the draft they were written for: an open draft,
+ *  or the open change-after-approval review. Anything decided since is left
+ *  alone and the job is refused as stale. */
+export async function applyTaxWarnings(db: SupabaseClient, job: { user_id: string; subject_table: string; subject_id: string }, value: unknown) {
+  const model = modelWarningsFrom(value as { warnings?: unknown });
+  if (job.subject_table === "tax_filings") {
+    const { data: f, error } = await db.from("tax_filings").select("status, warnings").eq("id", job.subject_id).eq("user_id", job.user_id).maybeSingle();
+    if (error) throw new Error(`tax_filings: ${error.message}`);
+    if (!f || f.status !== "needs_review") throw new StaleJob("the draft is no longer waiting for review");
+    const { error: uErr } = await db.from("tax_filings").update({ warnings: withModelWarnings(f.warnings, model) }).eq("id", job.subject_id);
+    if (uErr) throw new Error(`tax_filings update: ${uErr.message}`);
+  } else if (job.subject_table === "review_items") {
+    const { data: r, error } = await db.from("review_items").select("status, proposed").eq("id", job.subject_id).eq("user_id", job.user_id).maybeSingle();
+    if (error) throw new Error(`review_items: ${error.message}`);
+    if (!r || r.status !== "open") throw new StaleJob("the review item is already decided");
+    const proposed = { ...(r.proposed ?? {}), new_warnings: withModelWarnings(r.proposed?.new_warnings, model) };
+    const { error: uErr } = await db.from("review_items").update({ proposed }).eq("id", job.subject_id);
+    if (uErr) throw new Error(`review_items update: ${uErr.message}`);
+  } else {
+    throw new Error(`tax_warnings cannot go to ${job.subject_table}`);
+  }
+  return { warnings_applied: model.length };
 }
 
 /** The date-independent part of a draft. The income tax projection moves
@@ -64,15 +126,24 @@ function stableFigures(kind: string, figures: Record<string, unknown>) {
 }
 const stableHash = async (kind: string, f: Record<string, unknown>) => sha256Hex(new TextEncoder().encode(JSON.stringify(stableFigures(kind, f))));
 
-async function saveDraft(db: SupabaseClient, run: AgentRun, userId: string, kind: string, label: string, start: string, end: string, figures: Record<string, unknown>, warnings: Warning[]) {
-  const { data: current } = await db.from("tax_filings").select("id, status, figures").eq("user_id", userId).eq("kind", kind).eq("period_label", label).neq("status", "superseded").maybeSingle();
+type Subject = { table: string; id: string } | null;
+
+/** Saves a draft and returns where the model's warnings for it belong: the
+ *  open draft, the open change review, or nothing when no one is waiting. */
+async function saveDraft(db: SupabaseClient, run: AgentRun, userId: string, kind: string, label: string, start: string, end: string, figures: Record<string, unknown>, warnings: Warning[], modelPending = false): Promise<Subject> {
+  const { data: current } = await db.from("tax_filings").select("id, status, figures, warnings").eq("user_id", userId).eq("kind", kind).eq("period_label", label).neq("status", "superseded").maybeSingle();
   const hash = await stableHash(kind, figures);
   const same = current && (await stableHash(kind, current.figures)) === hash;
   if (current && same) {
-    // Refresh the projection on an open draft without reopening review.
-    if (current.status === "needs_review") await db.from("tax_filings").update({ figures, warnings }).eq("id", current.id);
     run.count("drafts_unchanged");
-    return;
+    if (current.status !== "needs_review") return null;
+    // Refresh the projection on an open draft without reopening review. While
+    // the batch still owes new warnings, the model's earlier ones stay.
+    const next = modelPending
+      ? withModelWarnings(warnings, ((current.warnings as Warning[] | null) ?? []).filter((w) => w.code.startsWith("ai_")))
+      : warnings;
+    await db.from("tax_filings").update({ figures, warnings: next }).eq("id", current.id);
+    return { table: "tax_filings", id: current.id };
   }
   if (current && current.status !== "needs_review") {
     // Approved and filed drafts are immutable. Tell the owner once per
@@ -80,14 +151,16 @@ async function saveDraft(db: SupabaseClient, run: AgentRun, userId: string, kind
     // draft (approved) or a correction draft (filed).
     const { data: last } = await db.from("review_items").select("proposed").eq("user_id", userId).eq("item_id", current.id)
       .contains("reason_codes", ["changed_after_approval"]).order("created_at", { ascending: false }).limit(1);
-    if (last?.[0]?.proposed?.stable_hash === hash) { run.count("change_already_raised"); return; }
+    if (last?.[0]?.proposed?.stable_hash === hash) { run.count("change_already_raised"); return null; }
     await openReview(db, {
       user_id: userId, item_type: "filing", item_id: current.id, reason_codes: ["changed_after_approval"],
       summary: `${label} ${kind === "vat_quarter" ? "VAT" : "income tax"}: the books changed after you ${current.status === "filed" ? "filed" : "approved"} this draft`,
       proposed: { change: true, new_figures: figures, new_warnings: warnings, stable_hash: hash }, agent_run_id: run.id,
     });
     run.count("changed_after_approval");
-    return;
+    const { data: opened } = await db.from("review_items").select("id").eq("user_id", userId).eq("item_id", current.id).eq("status", "open")
+      .contains("reason_codes", ["changed_after_approval"]).order("created_at", { ascending: false }).limit(1);
+    return opened?.[0] ? { table: "review_items", id: opened[0].id as string } : null;
   }
   if (current) {
     await db.from("tax_filings").update({ status: "superseded" }).eq("id", current.id);
@@ -105,6 +178,7 @@ async function saveDraft(db: SupabaseClient, run: AgentRun, userId: string, kind
     proposed: { figures }, agent_run_id: run.id,
   });
   run.count("drafts_created");
+  return { table: "tax_filings", id: f.id as string };
 }
 
 async function vatDraft(db: SupabaseClient, run: AgentRun, userId: string, year: number, q: 1 | 2 | 3 | 4, p: FiscalParams, data: TaxData) {
@@ -113,8 +187,7 @@ async function vatDraft(db: SupabaseClient, run: AgentRun, userId: string, year:
   const warnings = baseWarnings(p, data, b.start, b.end);
   if (d.not_reported.items) warnings.push({ code: "not_reported", severity: "info", message: `${d.not_reported.items} invoice(s), ${d.not_reported.base_eur.toFixed(2)} EUR, are B2B services to a non-EU business: not part of the Dutch VAT return.` });
   for (const u of d.unplaced) warnings.push({ code: "unplaced", severity: "block", message: `Item ${u.id} could not be placed: ${u.reason}.` });
-  warnings.push(...await modelWarnings(db, run, d, warnings));
-  await saveDraft(db, run, userId, "vat_quarter", b.label, b.start, b.end, d as unknown as Record<string, unknown>, warnings);
+  await draftWithWarnings(db, run, userId, "vat_quarter", b.label, b.start, b.end, d as unknown as Record<string, unknown>, warnings);
 }
 
 async function incomeTaxDraft(db: SupabaseClient, cfg: AppConfig, run: AgentRun, userId: string, year: number, p: FiscalParams, params: Map<number, FiscalParams>, data: TaxData) {
@@ -155,8 +228,7 @@ async function incomeTaxDraft(db: SupabaseClient, cfg: AppConfig, run: AgentRun,
   const buffer = need(cfg, "tax_agent.reserve_buffer_pct");
   const target = projection?.estimate.total_due ?? ytd.total_due;
   const figures = { ledger: { billed_hours: ledger.billed_hours, non_billable_hours: ledger.non_billable_hours, revenue_eur: ledger.revenue_eur, revenue_by_currency: ledger.revenue_by_currency }, costs_eur: costs, depreciation_eur: depreciation, kia, ytd, projection, reserve_target_eur: round2(target * (1 + buffer)) };
-  warnings.push(...await modelWarnings(db, run, figures, warnings));
-  await saveDraft(db, run, userId, "income_tax_year", String(year), start, end, figures, warnings);
+  await draftWithWarnings(db, run, userId, "income_tax_year", String(year), start, end, figures, warnings);
 }
 
 type Target = { kind: string; year: number; q?: 1 | 2 | 3 | 4 };

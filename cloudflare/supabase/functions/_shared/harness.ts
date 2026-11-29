@@ -3,7 +3,7 @@
 // the owner can audit any number back to the run and the evidence behind it.
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-export type Trigger = "cron" | "manual" | "upload" | "review_feedback";
+export type Trigger = "cron" | "manual" | "upload" | "review_feedback" | "batch";
 
 export interface StepTrace {
   name: string;
