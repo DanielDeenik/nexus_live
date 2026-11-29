@@ -35,6 +35,7 @@ async function world(): Promise<PGlite> {
     create table review_items (id uuid primary key, user_id uuid not null, status text not null, proposed jsonb);`);
   await db.query("insert into profiles values ($1), ($2)", [U, OTHER]);
   await db.exec(read("migrations/20261129000002_model_batch.sql"));
+  await db.exec(read("migrations/20261129000004_model_batch_agents.sql"));
   const deterministic = JSON.stringify([{ code: "unverified_parameter", severity: "block", message: "Check vat.rubriek_map." },
     { code: "ai_old", severity: "info", message: "An earlier model note." }]);
   await db.query("insert into tax_filings values ($1, $2, 'needs_review', $3)", [FILING, U, deterministic]);

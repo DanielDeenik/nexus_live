@@ -8,12 +8,17 @@
 // Every import is idempotent: rows upsert on natural keys and the li_imports
 // row upserts on the file hash. The insights themselves are read by the web
 // app through the li_summary RPC under the owner's own RLS.
+//
+// When the agent's provider is the Claude batch (no API key), a screenshot's
+// reading is queued in model_jobs and its import stays queued until
+// applyLinkedInScreenshot stores the batch's reading.
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminClient, authorize } from "../_shared/client.ts";
 import { type AppConfig, loadConfig, need } from "../_shared/config.ts";
 import { json, preflight } from "../_shared/cors.ts";
 import { AgentRun, sha256Hex, toBase64 } from "../_shared/harness.ts";
-import { callStructured, type LlmParams } from "../_shared/llm.ts";
+import { callStructured, isBatchProvider, type LlmParams } from "../_shared/llm.ts";
+import { jobExists, queueModelJob, StaleJob } from "../_shared/modelBatch.ts";
 import {
   type ArchiveImport, cleanReading, type ContentExport, detectKind, imageMediaType, type Kind, type LinkedInConfig,
   linkedinConfig, nameKey, parseArchive, parseContentExport, type ScreenshotReading, screenshotTool, urlKey,
@@ -118,22 +123,64 @@ async function agentLlm(db: SupabaseClient): Promise<{ params: LlmParams; system
   };
 }
 
-async function readScreenshot(db: SupabaseClient, cfg: AppConfig, run: AgentRun, bytes: Uint8Array, mediaType: string, hint?: "views" | "search"): Promise<ScreenshotReading> {
-  const { params, system } = await agentLlm(db);
+/** The text the model reads next to a screenshot. */
+function screenshotText(cfg: AppConfig, hint?: "views" | "search"): string {
   const instruction = cfg["linkedin.screenshot_instruction"];
   if (!instruction) throw new Error("app_config linkedin.screenshot_instruction is missing");
   const hints = JSON.parse(cfg["linkedin.screenshot_hints"] ?? "{}") as Record<string, string>;
-  const text = [instruction, hint ? hints[hint] : ""].filter(Boolean).join("\n\n");
+  return [instruction, hint ? hints[hint] : ""].filter(Boolean).join("\n\n");
+}
+
+/** The model's reading, checked; the owner's label wins only when the model could not tell the page. */
+function checkedReading(value: unknown, hint?: "views" | "search"): ScreenshotReading {
+  const r = cleanReading(value);
+  if (r.kind === "unknown" && hint) r.kind = hint;
+  return r;
+}
+
+async function readScreenshot(db: SupabaseClient, cfg: AppConfig, run: AgentRun, bytes: Uint8Array, mediaType: string, hint?: "views" | "search"): Promise<ScreenshotReading> {
+  const { params, system } = await agentLlm(db);
   const out = await callStructured<unknown>(params, system, [
     { type: "image", source: { type: "base64", media_type: mediaType, data: toBase64(bytes) } },
-    { type: "text", text },
+    { type: "text", text: screenshotText(cfg, hint) },
   ], screenshotTool);
   run.count("input_tokens", out.usage.input_tokens);
   run.count("output_tokens", out.usage.output_tokens);
-  const r = cleanReading(out.value);
-  // The owner's label wins only when the model could not tell the page.
-  if (r.kind === "unknown" && hint) r.kind = hint;
-  return r;
+  return checkedReading(out.value, hint);
+}
+
+/** The batch job kind for a screenshot; its subject is the li_imports row. */
+const SCREENSHOT_JOB = "linkedin_screenshot";
+
+interface ScreenshotJobContext { sha256: string; hint: "views" | "search" | null }
+
+/** Records an import's outcome on its li_imports row. */
+async function recordOutcome(db: SupabaseClient, importId: string, outcome: Outcome) {
+  await db.from("li_imports").update({
+    status: outcome.warnings.length ? "partial" : "succeeded",
+    period_from: outcome.period?.from ?? null, period_to: outcome.period?.to ?? null,
+    counts: outcome.counts, warnings: outcome.warnings,
+  }).eq("id", importId);
+}
+
+/** Applies a batch reading of a screenshot to the import it was queued for:
+ *  the same check and snapshot as a direct read. An import that was imported
+ *  again or removed since is left alone. */
+export async function applyLinkedInScreenshot(db: SupabaseClient, job: { user_id: string; subject_id: string; context: Record<string, unknown> }, value: unknown) {
+  const c = job.context as unknown as ScreenshotJobContext;
+  if (!c?.sha256) throw new Error("the job has no screenshot context");
+  const { data: imp, error } = await db.from("li_imports").select("id, status, sha256").eq("id", job.subject_id).eq("user_id", job.user_id).maybeSingle();
+  if (error) throw new Error(`li_imports: ${error.message}`);
+  if (!imp || imp.sha256 !== c.sha256 || imp.status !== "queued") throw new StaleJob("the import is no longer waiting for this reading");
+  const r = checkedReading(value, c.hint ?? undefined);
+  try {
+    const outcome = await storeScreenshot(db, job.user_id, imp.id as string, c.sha256, r);
+    await recordOutcome(db, imp.id as string, outcome);
+    return { import_id: imp.id, ...outcome.counts };
+  } catch (e) {
+    await db.from("li_imports").update({ status: "failed", error: (e as Error).message.slice(0, 1000) }).eq("id", imp.id);
+    throw e;
+  }
 }
 
 async function storeScreenshot(db: SupabaseClient, userId: string, importId: string, sha: string, r: ScreenshotReading): Promise<Outcome> {
@@ -155,7 +202,7 @@ async function storeScreenshot(db: SupabaseClient, userId: string, importId: str
   };
 }
 
-async function importFile(db: SupabaseClient, cfg: AppConfig, owner: string, path: string, kindArg: unknown) {
+export async function importFile(db: SupabaseClient, cfg: AppConfig, owner: string, path: string, kindArg: unknown) {
   const li: LinkedInConfig = linkedinConfig(cfg);
   const bucket = cfg["linkedin.bucket"];
   if (!bucket) throw new Error("app_config linkedin.bucket is missing");
@@ -194,15 +241,28 @@ async function importFile(db: SupabaseClient, cfg: AppConfig, owner: string, pat
     } else {
       const mediaType = imageMediaType(name, bytes);
       if (!mediaType) throw new Error("screenshots must be PNG or JPEG");
+      const llm = await agentLlm(db);
+      if (await isBatchProvider(llm.params.provider, db)) {
+        // The Claude batch reads the screenshot; the import waits as queued.
+        const subject = { table: "li_imports", id: importId };
+        if (!(await jobExists(db, owner, SCREENSHOT_JOB, subject, ["pending"]))) {
+          await queueModelJob(db, {
+            userId: owner, agentId: "linkedin", runId: run.id, kind: SCREENSHOT_JOB, subject,
+            system: llm.system, input: screenshotText(cfg, given?.hint), tool: screenshotTool,
+            files: [{ bucket, path, media_type: mediaType }],
+            context: { sha256: sha, hint: given?.hint ?? null } satisfies ScreenshotJobContext,
+          });
+          run.count("model_jobs_queued");
+        }
+        await db.from("li_imports").update({ status: "queued" }).eq("id", importId);
+        const status = await run.finish();
+        return { import_id: importId, run_id: run.id, kind, status: "queued", run_status: status, counts: {}, period: null, warnings: [] };
+      }
       const r = (await run.step("read_screenshot", () => readScreenshot(db, cfg, run, bytes, mediaType, given?.hint), { summarize: (r) => ({ kind: r.kind, total: r.total, period: r.period_label }) }))!;
       outcome = (await run.step("store_snapshot", () => storeScreenshot(db, owner, importId, sha, r), { summarize: (o) => o.counts }))!;
     }
     for (const [k, v] of Object.entries(outcome.counts)) if (typeof v === "number") run.count(k, v);
-    await db.from("li_imports").update({
-      status: outcome.warnings.length ? "partial" : "succeeded",
-      period_from: outcome.period?.from ?? null, period_to: outcome.period?.to ?? null,
-      counts: outcome.counts, warnings: outcome.warnings,
-    }).eq("id", importId);
+    await recordOutcome(db, importId, outcome);
     const status = await run.finish();
     return { import_id: importId, run_id: run.id, kind, status, counts: outcome.counts, period: outcome.period, warnings: outcome.warnings };
   } catch (e) {

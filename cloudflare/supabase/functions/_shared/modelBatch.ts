@@ -11,7 +11,8 @@ import type { ToolSpec } from "./llm.ts";
 export interface QueuedCall {
   userId: string;
   agentId: string;
-  runId: string;
+  /** The run that queued the call, when the agent logs one. */
+  runId: string | null;
   /** What the result is for; picks the applier in nexus/model-batch. */
   kind: string;
   /** Where the result goes: a table and row the applier knows. */
@@ -20,6 +21,36 @@ export interface QueuedCall {
   /** The text the model would have been given. */
   input: string;
   tool: ToolSpec;
+  /** Documents the model reads, stored in the documents bucket; the MCP
+   *  model_jobs tool hands them to the batch. */
+  files?: JobFile[];
+  /** What the applier needs to finish the work (never shown to the model). */
+  context?: Record<string, unknown>;
+}
+
+/** One stored document a job's model work reads. */
+export interface JobFile { bucket: string; path: string; media_type: string }
+
+/** A stable subject id for work that has no row yet (a receipt in a mailbox,
+ *  an order mail): the same key always gives the same id, so the one pending
+ *  job per subject rule holds across runs. */
+export async function subjectId(key: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+  d[6] = (d[6] & 0x0f) | 0x80; // version 8: a name-based id
+  d[8] = (d[8] & 0x3f) | 0x80;
+  const h = [...d.slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+/** True when a job of this kind for this subject is already in one of the
+ *  given states: a run then leaves the subject to the batch instead of
+ *  queueing it again. */
+export async function jobExists(db: SupabaseClient, userId: string, kind: string, subject: { table: string; id: string }, statuses: string[]): Promise<boolean> {
+  const { data, error } = await db.from("model_jobs").select("id")
+    .eq("user_id", userId).eq("kind", kind).eq("subject_table", subject.table).eq("subject_id", subject.id)
+    .in("status", statuses).limit(1);
+  if (error) throw new Error(`model_jobs: ${error.message}`);
+  return (data ?? []).length > 0;
 }
 
 /** Queues one call. A newer call for the same subject replaces a pending older
@@ -34,6 +65,7 @@ export async function queueModelJob(db: SupabaseClient, c: QueuedCall): Promise<
     user_id: c.userId, agent_id: c.agentId, agent_run_id: c.runId, kind: c.kind,
     subject_table: c.subject.table, subject_id: c.subject.id,
     system_prompt: c.system, input: c.input, tool: c.tool,
+    files: c.files ?? [], context: c.context ?? {},
   }).select("id").single();
   if (error) throw new Error(`model_jobs insert: ${error.message}`);
   return data.id as string;
@@ -42,6 +74,13 @@ export async function queueModelJob(db: SupabaseClient, c: QueuedCall): Promise<
 /** Thrown by an applier when the subject was decided or replaced after the job
  *  was queued: the result is no longer wanted and the job expires. */
 export class StaleJob extends Error {}
+
+/** Thrown by an applier when a result passes the schema but fails the agent's
+ *  own deterministic check: nothing is written and the job stays pending with
+ *  the problems, exactly as for a schema problem. */
+export class ResultProblem extends Error {
+  constructor(public problems: string[]) { super(problems.join("; ")); }
+}
 
 type Schema = Record<string, unknown>;
 

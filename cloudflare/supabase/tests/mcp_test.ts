@@ -51,6 +51,7 @@ async function world(): Promise<PGlite> {
     insert into agent_configs values ('expense', 'anthropic', 'm', now()), ('tax_drafter', 'anthropic', 'm', now());`);
   await db.query("insert into profiles values ($1), ($2)", [U, OTHER]);
   await db.exec(read("migrations/20261129000002_model_batch.sql"));
+  await db.exec(read("migrations/20261129000004_model_batch_agents.sql"));
   await db.query(`insert into model_jobs (user_id, agent_id, kind, subject_table, subject_id, system_prompt, input, tool, status, created_at) values
     ($1, 'tax_drafter', 'tax_warnings', 'tax_filings', gen_random_uuid(), 'You review a tax computation.', '{"figures":{}}', '{"name":"report_warnings","description":"d","input_schema":{"type":"object"}}', 'pending', now() - interval '2 hours'),
     ($1, 'tax_drafter', 'tax_warnings', 'tax_filings', gen_random_uuid(), 'Older, answered.', '{}', '{"name":"report_warnings","description":"d","input_schema":{"type":"object"}}', 'done', now() - interval '3 hours'),
@@ -102,8 +103,21 @@ function asUser(db: PGlite, user: string | null): SupabaseClient {
     return q;
   };
   const rpc = (name: string) => run(`select * from ${name}()`, []);
-  return { from, rpc } as unknown as SupabaseClient;
+  // The documents bucket as the signed-in user sees it: only their own folder.
+  const mine = (path: string) => !!user && path.startsWith(`${user}/`) && bucketFiles.has(path);
+  const storage = {
+    from: (bucket: string) => ({
+      createSignedUrl: (path: string, seconds: number) => Promise.resolve(mine(path)
+        ? { data: { signedUrl: `https://storage.example.test/${bucket}/${path}?expires_in=${seconds}` }, error: null }
+        : { data: null, error: { message: "Object not found" } }),
+      download: (path: string) => Promise.resolve(mine(path)
+        ? { data: new Blob([bucketFiles.get(path)!.bytes as BlobPart], { type: bucketFiles.get(path)!.type }), error: null }
+        : { data: null, error: { message: "Object not found" } }),
+    }),
+  };
+  return { from, rpc, storage } as unknown as SupabaseClient;
 }
+const bucketFiles = new Map<string, { bytes: Uint8Array; type: string }>();
 
 type Sent = { url: string; init: RequestInit };
 async function call(db: PGlite, method: string, params: Record<string, unknown> = {}, sent: Sent[] = [], status = 200) {
@@ -246,6 +260,29 @@ Deno.test("model_jobs hands the batch your pending work with its prompt and sche
   assertEquals(o.pending.map((j: { system_prompt: string }) => j.system_prompt), ["You review a tax computation."]);
   assertEquals(o.pending[0].tool.name, "report_warnings");
   assertEquals(o.pending[0].input, '{"figures":{}}');
+  await db.close();
+});
+
+Deno.test("model_jobs attaches each job's files within the byte limit and links every file", async () => {
+  const db = await world();
+  await db.query("update app_config set value = '24' where key = 'mcp.model_job_inline_max_bytes'");
+  const photo = `${U}/photos/till.jpg`, receipt = `${U}/2026/receipt.pdf`, big = `${U}/2026/big.pdf`;
+  bucketFiles.set(photo, { bytes: new Uint8Array(10).fill(1), type: "image/jpeg" });
+  bucketFiles.set(receipt, { bytes: new Uint8Array(10).fill(2), type: "application/pdf" });
+  bucketFiles.set(big, { bytes: new Uint8Array(40).fill(3), type: "application/pdf" });
+  await db.query("delete from model_jobs");
+  await db.query(`insert into model_jobs (user_id, agent_id, kind, subject_table, subject_id, system_prompt, input, tool, files) values
+    ($1, 'expense', 'expense_receipt', 'expense_documents', gen_random_uuid(), 'You read receipts.', '{}', '{"name":"record_expense","description":"d","input_schema":{"type":"object"}}', $2)`,
+    [U, JSON.stringify([{ bucket: "receipts", path: photo, media_type: "image/jpeg" }, { bucket: "receipts", path: receipt, media_type: "application/pdf" }, { bucket: "receipts", path: big, media_type: "application/pdf" }])]);
+  const r = await call(db, "tools/call", { name: "model_jobs", arguments: {} });
+  const listed = toolText(r).pending[0].files as { path: string; url: string; attached: boolean }[];
+  assertEquals(listed.map((f) => [f.path, f.attached]), [[photo, true], [receipt, true], [big, false]]);
+  assert(listed.every((f) => f.url.includes("expires_in=3600")));
+  const blocks = r.result.content as { type: string; mimeType?: string; resource?: { mimeType: string; blob: string } }[];
+  assertEquals(blocks.map((b) => b.type), ["text", "text", "image", "text", "resource"]);
+  assertEquals(blocks[2].mimeType, "image/jpeg");
+  assertEquals(blocks[4].resource!.mimeType, "application/pdf");
+  assertEquals(atob(blocks[4].resource!.blob).length, 10);
   await db.close();
 });
 

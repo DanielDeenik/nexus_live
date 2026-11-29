@@ -7,8 +7,24 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@^2.119.2";
 import { z } from "npm:zod@^4.1.13";
 import { type Agent, clampLimit, clip, intSetting, overview, parseRegistry, type RunRow, runRequest, type Schedule } from "./agents.ts";
 
-const SETTINGS = ["mcp.agents", "mcp.runs_default", "mcp.runs_max", "mcp.reviews_max", "mcp.result_max_chars", "mcp.model_jobs_max"];
-const JOB_COLUMNS = "id, agent_id, kind, created_at, attempts, error, system_prompt, input, tool";
+const SETTINGS = [
+  "mcp.agents", "mcp.runs_default", "mcp.runs_max", "mcp.reviews_max", "mcp.result_max_chars", "mcp.model_jobs_max",
+  "mcp.model_job_file_url_seconds", "mcp.model_job_inline_max_bytes",
+];
+const JOB_COLUMNS = "id, agent_id, kind, created_at, attempts, error, system_prompt, input, tool, files";
+
+/** A document a job's model work reads, as model_jobs stores it. */
+interface JobFile { bucket: string; path: string; media_type: string }
+type Content =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string }
+  | { type: "resource"; resource: { uri: string; mimeType: string; blob: string } };
+
+function base64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
 /** The model batch's own route, inside this project. */
 export const MODEL_BATCH_ROUTE = "nexus/model-batch";
 const RUN_COLUMNS = "id, agent_id, trigger, status, started_at, finished_at, metrics, error_message";
@@ -36,6 +52,43 @@ export async function nexusServer(
   const reviewsMax = intSetting(cfg, "mcp.reviews_max");
   const resultMax = intSetting(cfg, "mcp.result_max_chars");
   const jobsMax = intSetting(cfg, "mcp.model_jobs_max");
+  const fileUrlSeconds = intSetting(cfg, "mcp.model_job_file_url_seconds");
+  const inlineMax = intSetting(cfg, "mcp.model_job_inline_max_bytes");
+
+  /** Each job's files: a short-lived link for every file, and the file itself
+   *  attached after the listing while the call stays within inlineMax bytes.
+   *  Images attach as images, PDFs as embedded documents. Read as the caller,
+   *  so only their own folder in the bucket is reachable. */
+  const withFiles = async (jobs: Record<string, unknown>[]): Promise<{ listed: Record<string, unknown>[]; attached: Content[] }> => {
+    const attached: Content[] = [];
+    let budget = inlineMax;
+    const listed = [];
+    for (const j of jobs) {
+      const files = (Array.isArray(j.files) ? j.files : []) as JobFile[];
+      const out = [];
+      for (const f of files) {
+        const store = supabase.storage.from(f.bucket);
+        const signed = await store.createSignedUrl(f.path, fileUrlSeconds);
+        const entry: Record<string, unknown> = { path: f.path, media_type: f.media_type, url: signed.data?.signedUrl ?? null, attached: false };
+        if (signed.error) entry.url_error = signed.error.message;
+        const dl = await store.download(f.path);
+        if (dl.error || !dl.data) {
+          entry.download_error = dl.error?.message ?? "not found";
+        } else if (dl.data.size <= budget) {
+          const data = base64(new Uint8Array(await dl.data.arrayBuffer()));
+          budget -= dl.data.size;
+          attached.push({ type: "text", text: `File for job ${j.id}: ${f.path}` });
+          attached.push(f.media_type.startsWith("image/")
+            ? { type: "image", data, mimeType: f.media_type }
+            : { type: "resource", resource: { uri: `nexus://model_jobs/${j.id}/${f.path}`, mimeType: f.media_type, blob: data } });
+          entry.attached = true;
+        }
+        out.push(entry);
+      }
+      listed.push({ ...j, files: out });
+    }
+    return { listed, attached };
+  };
 
   const latestRun = async (a: Agent, since?: string): Promise<RunRow | null> => {
     let q = supabase.from("agent_runs").select(RUN_COLUMNS).eq("agent_id", a.runs_as);
@@ -159,7 +212,9 @@ export async function nexusServer(
       description:
         `Model work the Nexus agents queued for you because they run without an API key, oldest first, at most ${jobsMax}. ` +
         "For each job: act as the agent under its system_prompt exactly, read its input, and answer with one JSON value that matches tool.input_schema; " +
-        "then send it with submit_model_result. A job with an error was answered before and failed the check; the error says why.",
+        "then send it with submit_model_result. A job with an error was answered before and failed the check; the error says why. " +
+        "A job with files reads those documents (a receipt, an invoice, a screenshot): each comes with a short-lived url, and is attached after the list " +
+        `when the call stays within ${inlineMax} bytes of files; a file not attached is read from its url, or with a smaller limit.`,
       inputSchema: z.object({ limit: z.number().int().min(1).max(jobsMax).optional() }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -167,7 +222,9 @@ export async function nexusServer(
       const { data, error } = await supabase.from("model_jobs").select(JOB_COLUMNS).eq("status", "pending")
         .order("created_at", { ascending: true }).limit(clampLimit(limit, jobsMax, jobsMax));
       if (error) throw new Error(`model_jobs: ${error.message}`);
-      return text(clip(JSON.stringify({ pending: data ?? [] }, null, 2), resultMax));
+      const { listed, attached } = await withFiles((data ?? []) as Record<string, unknown>[]);
+      const head = text(clip(JSON.stringify({ pending: listed }, null, 2), resultMax));
+      return { content: [...head.content, ...attached] as Content[] };
     },
   );
 
@@ -177,7 +234,8 @@ export async function nexusServer(
       title: "Send one batch result",
       description:
         "Sends the result for one job from model_jobs. Nexus checks it against the job's schema and applies it where the agent's own model call would have " +
-        "(for the tax drafter: the warnings on the draft). A result that fails the check comes back with the problems and the job stays open. " +
+        "(the tax drafter: the warnings on the draft; the expense agent: the receipt or sales invoice booked or sent to review; the spend reader: the order or receipt; " +
+        "LinkedIn: the screenshot's snapshot). A result that fails the check comes back with the problems and the job stays open. " +
         "Nothing is approved: review items stay with you in Nexus.",
       inputSchema: z.object({
         job_id: z.string().uuid(),

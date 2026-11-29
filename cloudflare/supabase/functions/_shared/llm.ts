@@ -2,6 +2,7 @@
 // callLLM is the plain chat path kept for the legacy swarm runner.
 // Provider, model, temperature and max_tokens come from the agent's row in
 // agent_configs; API keys come from function secrets. Nothing is hardcoded.
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getEnv } from "./client.ts";
 import { ChatAnthropic } from "npm:@langchain/anthropic@1.5.11";
 import { ChatOpenAI } from "npm:@langchain/openai@1.5.13";
@@ -134,18 +135,21 @@ interface ProviderSpec {
 
 let providerCache: Record<string, ProviderSpec> | null = null;
 
-async function providers(): Promise<Record<string, ProviderSpec>> {
-  if (providerCache) return providerCache;
-  const { adminClient } = await import("./client.ts");
-  const { data, error } = await adminClient().from("app_config").select("value").eq("key", "llm.providers").maybeSingle();
+/** The provider table. With a client given it is read fresh through that
+ *  client; without one through the service client, once per instance. */
+async function providers(db?: SupabaseClient): Promise<Record<string, ProviderSpec>> {
+  if (!db && providerCache) return providerCache;
+  const client = db ?? (await import("./client.ts")).adminClient();
+  const { data, error } = await client.from("app_config").select("value").eq("key", "llm.providers").maybeSingle();
   if (error || !data) throw new Error("app_config llm.providers is missing");
-  providerCache = JSON.parse(data.value as string) as Record<string, ProviderSpec>;
-  return providerCache;
+  const table = JSON.parse(data.value as string) as Record<string, ProviderSpec>;
+  if (!db) providerCache = table;
+  return table;
 }
 
 /** True when the provider's model work goes to the batch queue instead of an API. */
-export async function isBatchProvider(provider: string): Promise<boolean> {
-  const spec = (await providers())[provider];
+export async function isBatchProvider(provider: string, db?: SupabaseClient): Promise<boolean> {
+  const spec = (await providers(db))[provider];
   if (!spec) throw new Error(`No provider '${provider}' in app_config llm.providers`);
   return spec.kind === "batch";
 }
