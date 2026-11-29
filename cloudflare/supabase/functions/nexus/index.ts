@@ -10,6 +10,7 @@
 //   /functions/v1/nexus/dtrack-ingest   Relay pushes confirmed time into DTrack (device token)
 //   /functions/v1/nexus/recruiter       recruiter agent (LangGraph) and role monitor
 //   /functions/v1/nexus/linkedin        LinkedIn exports and screenshots into the li_ tables
+//   /functions/v1/nexus/model-batch     results from the owner's scheduled Claude batch (no API key)
 // Each module authenticates its own callers.
 import { handler as expenseAgent } from "../expense-agent/index.ts";
 import { handler as taxAgent } from "../tax-agent/index.ts";
@@ -23,6 +24,7 @@ import { handler as recruiter } from "../recruiter/index.ts";
 import { handler as linkedin } from "../linkedin/index.ts";
 import { handler as models } from "../models/index.ts";
 import { handler as moneybird } from "../moneybird/index.ts";
+import { handler as modelBatch } from "../model-batch/index.ts";
 import { json, preflight } from "../_shared/cors.ts";
 
 const routes: Record<string, (req: Request) => Promise<Response>> = {
@@ -38,6 +40,7 @@ const routes: Record<string, (req: Request) => Promise<Response>> = {
   "linkedin": linkedin,
   "models": models,
   "moneybird": moneybird,
+  "model-batch": modelBatch,
 };
 
 Deno.serve((req) => {
