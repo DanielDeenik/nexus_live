@@ -14,22 +14,28 @@ the build as a check.
 
 ## One time setup in the Cloudflare dashboard
 
-Workers and Pages, open **nexuslive**, then Settings, Build.
+The Worker lives in the Cloudflare account that also holds the `lensiq.company` zone and the
+**lensiq** Worker, so the custom domain can be attached to it. (A first **nexuslive** Worker in
+another Cloudflare account could not reach that zone; disconnect its Git repository there so its
+failing builds stop showing on pull requests.)
 
-1. Git repository: this repository (already connected).
+Workers and Pages, open **nexuslive**, then Settings, Builds. As set on 30 Nov 2026:
+
+1. Git repository: this repository.
 2. Root directory: `cloudflare/apps/web`
-3. Build command: leave empty. `wrangler.jsonc` runs `pnpm install --no-frozen-lockfile && pnpm run build` itself.
+3. Build command: empty. `wrangler.jsonc` runs `pnpm install --no-frozen-lockfile && pnpm run build` itself.
 4. Deploy command: `npx wrangler deploy` (the default).
-5. Non-production branch deploy command: `npx wrangler versions upload` (the default; gives a preview link per branch).
+5. Preview command: the default Cloudflare offers; it gives a preview link per branch.
 6. Production branch: the branch that holds the web app. Today that is `feat/supabase-foundation`; switch it to `main` once that branch is merged.
-7. Build watch paths, include: `cloudflare/apps/web/*`, `cloudflare/packages/*`, `cloudflare/supabase/functions/_shared/fiscal/*`.
-8. Retry the last build (Deployments, then Retry) or push a change. When it is green the app answers on the Worker's `workers.dev` address.
+7. Build watch paths: everything (the default). Narrow it later if builds run too often.
+8. A push to the production branch builds and deploys. When it is green the app answers on
+   `nexuslive.deenikdaniel-9d4.workers.dev`.
 
 ## Supabase settings for each new address
 
 Authentication, URL Configuration in the Supabase project:
 
-- Redirect URLs: add `https://<worker>.workers.dev/**` to try the app there before the domain moves.
+- Redirect URLs: add `https://nexuslive.deenikdaniel-9d4.workers.dev/**` to try the app there before the domain moves.
 - Site URL: the address people sign in on (`https://app.lensiq.company`). The OAuth server's
   authorization path `/oauth/consent` is relative to it, so Claude Code's consent page moves with it.
 
