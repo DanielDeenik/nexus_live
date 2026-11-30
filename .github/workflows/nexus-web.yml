@@ -1,4 +1,4 @@
-# Checks the Nexus live web before Cloudflare ships it. Cloudflare Workers Builds deploys the
+# Checks the Nexus Decision web before Cloudflare ships it. Cloudflare Workers Builds deploys the
 # "nexuslive" Worker itself (cloudflare/apps/web/wrangler.jsonc, setup in cloudflare/docs/cloudflare-web.md),
 # so this workflow only proves the change: the full Supabase and web test suite, the type check and the build.
 name: nexus-web

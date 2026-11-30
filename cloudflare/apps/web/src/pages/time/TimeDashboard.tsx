@@ -131,7 +131,7 @@ export function TimeDashboard() {
         <div className="rounded-xl border border-lemon bg-lemon-soft p-4 text-sm text-lemon-ink flex gap-2">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           <p className="min-w-0">
-            Relay sent time for {unmapped.length === 1 ? 'a project' : 'projects'} Nexus live does not know yet: {unmapped.map((p) => p.name).join(', ')}.{' '}
+            Relay sent time for {unmapped.length === 1 ? 'a project' : 'projects'} Nexus Decision does not know yet: {unmapped.map((p) => p.name).join(', ')}.{' '}
             <Link to="/time/projects?needs_mapping=1" className="underline">Give each an area of work</Link> so its hours count in the right place.
           </p>
         </div>
@@ -220,7 +220,7 @@ export function TimeDashboard() {
                 </tbody>
               </table>
             </div>
-            <p className="mt-3 text-xs text-muted">Invoiced hours count each client period once. Logged hours start when Relay or Nexus live started recording.</p>
+            <p className="mt-3 text-xs text-muted">Invoiced hours count each client period once. Logged hours start when Relay or Nexus Decision started recording.</p>
           </Card>
 
           <Card className="p-4 sm:p-6">

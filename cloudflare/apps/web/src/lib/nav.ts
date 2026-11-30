@@ -1,4 +1,4 @@
-// The Nexus live menu: sections in the order of the LensIQ designs, and which section a page
+// The Nexus Decision menu: sections in the order of the Nexus Decision designs, and which section a page
 // belongs to. Pure, so it is checked in supabase/tests/nav_web_test.ts.
 
 export interface NavItem {
@@ -8,7 +8,7 @@ export interface NavItem {
   sub?: { label: string; path: string }[]
 }
 
-// The Nexus live sections, in the order of the LensIQ designs.
+// The Nexus Decision sections, in the order of the Nexus Decision designs.
 export const NAV: NavItem[] = [
   { label: 'Look-through', path: '/look' },
   { label: 'Review', path: '/review' },

@@ -1,4 +1,4 @@
-# Nexus Live — Deploying to hustle1000.com (Multi-User SaaS)
+# Nexus Decision — Deploying to hustle1000.com (Multi-User SaaS)
 
 This guide deploys your tool as a **multi-user SaaS** at `app.hustle1000.com`.
 Stack: **Railway** (Node.js hosting) + **Google Domains** (CNAME pointing to Railway).

@@ -1,4 +1,4 @@
-# Nexus Live — Customer Journey Map
+# Nexus Decision — Customer Journey Map
 **Date:** March 2026 | **Source:** Meeting transcript (Dan Deenik × Joseph Massaud, Mar 7 2026) + Brainstormer session + product build context
 **Skill:** Customer Journey Map
 
@@ -63,7 +63,7 @@ TRIGGER → AWARENESS → CONSIDERATION → ONBOARDING → ENGAGEMENT → HABIT 
 
 ## STAGE 2 — AWARENESS
 
-> *How do they first discover Nexus Live?*
+> *How do they first discover Nexus Decision?*
 
 ### Touchpoints
 
@@ -392,4 +392,4 @@ Emotional arc shape: Starts anxious (Trigger) → curious (Awareness) → evalua
 
 ---
 
-*Generated using: Customer Journey Map skill | Source: Meeting transcript Dan × Joseph (Mar 7, 2026) + Brainstormer session + Nexus Live v5.2.x product context*
+*Generated using: Customer Journey Map skill | Source: Meeting transcript Dan × Joseph (Mar 7, 2026) + Brainstormer session + Nexus Decision v5.2.x product context*

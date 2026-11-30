@@ -1,4 +1,4 @@
-# Nexus Live — Redesign Brief
+# Nexus Decision — Redesign Brief
 **Framework: First Principles + Feature Request Analysis + Assumption Identification**
 *Generated March 2026*
 
@@ -56,7 +56,7 @@ Users want guidance, not just data. The AI Advisor is a separate page — but ad
 
 ## 3. Assumption Identification — 8 Risk Categories
 
-### Product: Nexus Live — Freelancer Financial OS
+### Product: Nexus Decision — Freelancer Financial OS
 
 #### VALUE RISKS
 | Assumption | Confidence | Test |

@@ -1,14 +1,14 @@
 import React from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
-// Small shared pieces for the Nexus live pages, in the LensIQ look (tokens in lib/theme.ts).
+// Small shared pieces for the Nexus Decision pages, in the Nexus Decision look (tokens in lib/theme.ts).
 
 export const input = 'rounded-lg bg-card border-line text-ink text-sm focus:border-ink focus:ring-lemon'
 export const btnPrimary = 'rounded-lg bg-ink hover:bg-night-2 disabled:opacity-50 text-white text-sm px-4 py-2 inline-flex items-center gap-2'
 export const btnGhost = 'rounded-lg border border-line bg-card hover:bg-chip text-ink text-sm px-3 py-2 inline-flex items-center gap-2 disabled:opacity-50'
 export const btnIcon = 'p-1.5 rounded-lg text-muted hover:text-ink hover:bg-chip disabled:opacity-40'
 
-/** Page title in the LensIQ style: optional mono eyebrow, Manrope heading, the double lemon rule. */
+/** Page title in the Nexus Decision style: optional mono eyebrow, Manrope heading, the double lemon rule. */
 export function PageHeader({ title, subtitle, action, eyebrow }: { title: string; subtitle?: string; action?: React.ReactNode; eyebrow?: string }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">

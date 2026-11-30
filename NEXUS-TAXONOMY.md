@@ -1,4 +1,4 @@
-# Nexus Live — Freelancer Data Taxonomy v1.0
+# Nexus Decision — Freelancer Data Taxonomy v1.0
 
 > **First-principles design principle**: A freelancer's primary financial risk is the *bench gap* — the weeks between contracts where income is zero but expenses continue. Every data container in this taxonomy exists to eliminate, shorten, or price that gap.
 
@@ -519,4 +519,4 @@ urgencyScore = clamp(
 
 ---
 
-*Generated: 2026-03-07 | Version: 1.0 | Nexus Live*
+*Generated: 2026-03-07 | Version: 1.0 | Nexus Decision*

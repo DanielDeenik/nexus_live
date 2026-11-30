@@ -1,7 +1,7 @@
 {
   "name": "@nexus-live/web",
   "version": "1.0.0",
-  "description": "Nexus Live Web App - React 19 + Vite + TailwindCSS",
+  "description": "Nexus Decision Web App - React 19 + Vite + TailwindCSS",
   "type": "module",
   "scripts": {
     "dev": "vite",

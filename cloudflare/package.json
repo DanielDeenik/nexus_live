@@ -1,7 +1,7 @@
 {
   "name": "nexus-live",
   "version": "1.0.0",
-  "description": "Nexus Live - Financial OS for Freelancers",
+  "description": "Nexus Decision - Financial OS for Freelancers",
   "private": true,
   "packageManager": "pnpm@9.0.0",
   "workspaces": {

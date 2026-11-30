@@ -7,7 +7,7 @@ interface LayoutProps {
   onLogout?: () => void
 }
 
-/** Every signed-in page of Nexus live: the night band, then the page on the paper ground. */
+/** Every signed-in page of Nexus Decision: the night band, then the page on the paper ground. */
 export function Layout({ children, userName, onLogout }: LayoutProps) {
   return (
     <div className="min-h-screen bg-paper">

@@ -60,14 +60,14 @@ export function OAuthConsent() {
         {!details && !error && <p className="text-sm text-muted">Reading the request</p>}
         {details && (
           <>
-            <h1 className="text-base font-semibold text-ink">{details.client.name || 'An app'} wants to use your Nexus live agents</h1>
+            <h1 className="text-base font-semibold text-ink">{details.client.name || 'An app'} wants to use your Nexus Decision agents</h1>
             <div className="text-sm text-body space-y-2">
               <p>If you allow it, it signs in as you and can:</p>
               <ul className="list-disc pl-5 space-y-1">
                 <li>read your agents, their runs and your open review items</li>
                 <li>run your agents now, the same runs the schedule does</li>
               </ul>
-              <p>It cannot approve, edit or reject anything. You decide review items here in Nexus live.</p>
+              <p>It cannot approve, edit or reject anything. You decide review items here in Nexus Decision.</p>
             </div>
             <dl className="text-sm grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
               <dt className="text-muted">Sends you back to</dt>

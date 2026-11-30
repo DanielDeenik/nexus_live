@@ -1,4 +1,4 @@
-// The Nexus live menu in the LensIQ top bar: every page the app routes to sits under one
+// The Nexus Decision menu in the top bar: every page the app routes to sits under one
 // section, every menu entry is a real page, and a sub page lights its own section.
 // Run: deno test supabase/tests/nav_web_test.ts
 import { assertEquals } from "jsr:@std/assert@1";

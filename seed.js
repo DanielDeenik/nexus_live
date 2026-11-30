@@ -1,5 +1,5 @@
 /**
- * Nexus Live — Seed Script
+ * Nexus Decision — Seed Script
  * Run ONCE to populate Notion databases with initial data.
  * Usage: node seed.js
  */
@@ -129,7 +129,7 @@ async function seedCashflow() {
 }
 
 async function main() {
-  console.log('\n⬡ Nexus Live — Seeding Notion databases\n');
+  console.log('\n⬡ Nexus Decision — Seeding Notion databases\n');
   try {
     await seedProfile();
     await seedSignals();

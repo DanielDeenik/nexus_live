@@ -9,7 +9,7 @@ interface TopBarProps {
   onLogout?: () => void
 }
 
-/** The night band across the top of every Nexus live page, as on lensiq.company. */
+/** The night band across the top of every Nexus Decision page. */
 export function TopBar({ userName, onLogout }: TopBarProps) {
   const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
@@ -20,9 +20,9 @@ export function TopBar({ userName, onLogout }: TopBarProps) {
   return (
     <header className="bg-night text-night-body sticky top-0 z-30 border-b border-night-line">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 flex items-center justify-between gap-6">
-        <Link to="/look" aria-label="Nexus live, Look-through"><Brand tone="dark" /></Link>
+        <Link to="/look" aria-label="Nexus Decision, Look-through"><Brand tone="dark" /></Link>
 
-        <nav aria-label="Nexus live" className="hidden lg:flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium">
+        <nav aria-label="Nexus Decision" className="hidden lg:flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium">
           {NAV.map((n) => (
             <Link key={n.path} to={n.path} aria-current={section?.path === n.path ? 'page' : undefined} className={link(section?.path === n.path)}>
               {n.label}
@@ -42,7 +42,7 @@ export function TopBar({ userName, onLogout }: TopBarProps) {
       </div>
 
       {open && (
-        <nav aria-label="Nexus live menu" className="lg:hidden max-w-6xl mx-auto px-4 sm:px-6 py-3 grid gap-1 border-b border-night-line">
+        <nav aria-label="Nexus Decision menu" className="lg:hidden max-w-6xl mx-auto px-4 sm:px-6 py-3 grid gap-1 border-b border-night-line">
           {NAV.map((n) => (
             <Link key={n.path} to={n.path} onClick={() => setOpen(false)}
               className={`rounded-lg px-3 py-2 text-sm ${section?.path === n.path ? 'bg-night-2 text-white' : 'text-night-body hover:bg-night-2'}`}>

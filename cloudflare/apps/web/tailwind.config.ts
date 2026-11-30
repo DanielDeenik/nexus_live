@@ -7,7 +7,7 @@ export default {
 
   theme: {
     extend: {
-      // The LensIQ look: tokens live in src/lib/theme.ts, shared with the charts.
+      // The Nexus Decision look: tokens live in src/lib/theme.ts, shared with the charts.
       colors: palette,
 
       fontFamily: fonts,

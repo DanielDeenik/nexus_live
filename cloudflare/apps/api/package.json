@@ -1,7 +1,7 @@
 {
   "name": "@nexus-live/api",
   "version": "1.0.0",
-  "description": "Nexus Live API - Cloudflare Workers with Hono",
+  "description": "Nexus Decision API - Cloudflare Workers with Hono",
   "type": "module",
   "main": "src/index.ts",
   "scripts": {

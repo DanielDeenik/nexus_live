@@ -1,5 +1,5 @@
 /**
- * Nexus Live — Parameter Dump
+ * Nexus Decision — Parameter Dump
  * Dumps every row from Profile + first row of all other DBs
  * to show exact values the code will receive.
  * Run: node diagnose3.js
@@ -58,7 +58,7 @@ async function dumpFirstRow(label, dbId, titleProp) {
 }
 
 (async () => {
-  console.log('\n  Nexus Live — Full Parameter Dump\n  ' + '─'.repeat(44));
+  console.log('\n  Nexus Decision — Full Parameter Dump\n  ' + '─'.repeat(44));
 
   // Profile: dump ALL rows (key-value store)
   await dumpAll('Profile — ALL rows', process.env.DB_PROFILE, 'Parameter', 'Value');

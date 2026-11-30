@@ -1,5 +1,5 @@
 /**
- * Nexus Live — Diagnostic Script
+ * Nexus Decision — Diagnostic Script
  * Run: node diagnose.js
  * Checks each database: connection, property names, row count
  */
@@ -51,7 +51,7 @@ async function checkDb(name, { id, expected }) {
 }
 
 (async () => {
-  console.log('\n  Nexus Live — Database Diagnostic\n  ' + '─'.repeat(44));
+  console.log('\n  Nexus Decision — Database Diagnostic\n  ' + '─'.repeat(44));
   for (const [name, cfg] of Object.entries(DBS)) {
     await checkDb(name, cfg);
   }

@@ -2,7 +2,7 @@
 @import 'tailwindcss/components';
 @import 'tailwindcss/utilities';
 
-/* The LensIQ look for Nexus live. Colours and fonts come from src/lib/theme.ts through
+/* The Nexus Decision look. Colours and fonts come from src/lib/theme.ts through
    tailwind.config.ts; this file only names the shared pieces. Fonts load in index.html. */
 
 @layer base {
@@ -27,7 +27,7 @@
 }
 
 @layer components {
-  /* Cards: white on the paper ground with a hairline, as on lensiq.company */
+  /* Cards: white on the paper ground with a hairline */
   .glass {
     @apply bg-card border border-line rounded-[10px];
   }

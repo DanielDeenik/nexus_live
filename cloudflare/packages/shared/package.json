@@ -1,7 +1,7 @@
 {
   "name": "@nexus-live/shared",
   "version": "1.0.0",
-  "description": "Shared types, utilities, and constants for Nexus Live",
+  "description": "Shared types, utilities, and constants for Nexus Decision",
   "type": "module",
   "exports": {
     ".": {

@@ -9,7 +9,7 @@ const { prop, queryAll } = require('./lib/notion');
 
 (async () => {
   const ws = getWorkspace('primary');
-  console.log('\n  Nexus Live — Live API Data Check\n  ' + '─'.repeat(44));
+  console.log('\n  Nexus Decision — Live API Data Check\n  ' + '─'.repeat(44));
 
   // ── Config
   try {

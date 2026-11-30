@@ -1,5 +1,5 @@
 /**
- * Nexus Live — Deep Diagnostic v2
+ * Nexus Decision — Deep Diagnostic v2
  * Fetches actual rows and shows REAL property names + values from Notion
  * Run: node diagnose2.js
  */
@@ -70,7 +70,7 @@ async function inspect(label, dbId, codeExpects) {
 }
 
 (async () => {
-  console.log('\n  Nexus Live — Deep Diagnostic\n  ' + '─'.repeat(44));
+  console.log('\n  Nexus Decision — Deep Diagnostic\n  ' + '─'.repeat(44));
 
   await inspect('Profile', process.env.DB_PROFILE, [
     'Parameter', 'Value', 'Category', 'Source', 'Confidence'

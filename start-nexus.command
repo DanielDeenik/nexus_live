@@ -1,6 +1,6 @@
 #!/bin/bash
 # ─────────────────────────────────────────────
-#  Nexus Live + Nexus Budget — One-click launcher
+#  Nexus Decision + Nexus Budget — One-click launcher
 #  Double-click this file in Finder to start both apps
 # ─────────────────────────────────────────────
 
@@ -35,8 +35,8 @@ else
   echo -e "  ${RED}✗  Nexus Budget not found at: $NEXUS_BUDGET_DIR${NC}"
 fi
 
-# ── Start Nexus Live (:3333) ──────────────────
-echo -e "  ${CYAN}▶  Starting Nexus Live on :3333...${NC}"
+# ── Start Nexus Decision (:3333) ──────────────────
+echo -e "  ${CYAN}▶  Starting Nexus Decision on :3333...${NC}"
 cd "$NEXUS_LIVE_DIR"
 nohup node server.js > /tmp/nexus_live.log 2>&1 &
 LIVE_PID=$!
@@ -59,9 +59,9 @@ echo ""
 # ── Status report ─────────────────────────────
 echo ""
 if curl -s -o /dev/null -w "" http://localhost:3333 2>/dev/null; then
-  echo -e "  ${GREEN}✓  Nexus Live       → http://localhost:3333${NC}"
+  echo -e "  ${GREEN}✓  Nexus Decision       → http://localhost:3333${NC}"
 else
-  echo -e "  ${RED}✗  Nexus Live failed to start (check /tmp/nexus_live.log)${NC}"
+  echo -e "  ${RED}✗  Nexus Decision failed to start (check /tmp/nexus_live.log)${NC}"
 fi
 
 if curl -s http://localhost:8501/health 2>/dev/null | grep -q "healthy"; then

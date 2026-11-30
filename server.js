@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Nexus Live — server.js
+ * Nexus Decision — server.js
  * Slim entry point: loads config, mounts middleware, starts server.
  *
  * All business logic lives in:
@@ -145,7 +145,7 @@ db.init().then(() => {
 
 function startServer() {
 app.listen(PORT, async () => {
-  console.log(`\n⬡  Nexus Live  →  http://localhost:${PORT}\n`);
+  console.log(`\n⬡  Nexus Decision  →  http://localhost:${PORT}\n`);
 
   // Eagerly load workspaces so any config errors surface at startup
   try { load(); } catch (e) { console.error('  Workspace load error:', e.message); }

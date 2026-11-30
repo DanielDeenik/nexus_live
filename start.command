@@ -1,10 +1,10 @@
 #!/bin/bash
-# Nexus Live — double-click launcher for Mac
+# Nexus Decision — double-click launcher for Mac
 # Move to the folder containing this script
 cd "$(dirname "$0")"
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  Nexus Live"
+echo "  Nexus Decision"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
 # Check Node.js

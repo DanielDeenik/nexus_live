@@ -2,7 +2,7 @@
 /**
  * routes/budget-app.js
  *
- * Bridge between Nexus Live and the local Nexus Budget app (FastAPI, port 8501).
+ * Bridge between Nexus Decision and the local Nexus Budget app (FastAPI, port 8501).
  * Proxies data from the budget app and optionally syncs transactions into
  * the Notion Expenses DB.
  *
@@ -42,7 +42,7 @@ async function budgetFetch(path, opts = {}) {
   }
 }
 
-// Normalise a budget-app transaction into Nexus Live's expense shape.
+// Normalise a budget-app transaction into Nexus Decision's expense shape.
 // Real API schema: { Date, Amount, Name, Description, final_label,
 //                   expense_category, ml_confidence, final_confidence,
 //                   prob_EXPENSE, prob_INCOME, account_label, ... }

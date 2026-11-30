@@ -1,4 +1,4 @@
-// Nexus live web on Cloudflare: the "nexuslive" Worker serves the built app as static assets.
+// Nexus Decision web on Cloudflare: the "nexuslive" Worker serves the built app as static assets.
 // Workers Builds runs `npx wrangler deploy` (production branch) or `npx wrangler versions upload`
 // (other branches) from this folder; both run build.command first. Setup steps for the dashboard
 // are in cloudflare/docs/cloudflare-web.md. Public Supabase settings come from .env.production.

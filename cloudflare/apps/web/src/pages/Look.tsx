@@ -108,7 +108,7 @@ export function Look() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Nexus live"
+        eyebrow="Nexus Decision"
         title="Look-through"
         subtitle={`Figures of ${dayShort(as_of, as_of)}${data_through ? `, bank lines to ${dayShort(data_through, as_of)}` : ''}. The phone shows the answer; this page shows what is behind it.`}
         action={

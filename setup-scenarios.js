@@ -212,7 +212,7 @@ const SEED_SCENARIOS = [
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 async function main() {
-  console.log('\n🚀  Nexus Live — Scenario Planner Setup\n');
+  console.log('\n🚀  Nexus Decision — Scenario Planner Setup\n');
 
   // 1. Create Scenarios DB
   console.log('  Creating Scenarios database...');

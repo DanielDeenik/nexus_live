@@ -1,4 +1,4 @@
-# Nexus Live — Full Product Analysis
+# Nexus Decision — Full Product Analysis
 **Date:** March 2026 | **Version:** 5.2.x post-rebuild
 **Skills applied:** Identify Assumptions (New Product) · Analyze Feature Requests · Ideal Customer Profile · Lean Canvas
 
@@ -17,7 +17,7 @@
 
 ## 1. LEAN CANVAS
 
-> _Adapted Lean Canvas (Ash Maurya) for Nexus Live — a Freelancer Financial OS_
+> _Adapted Lean Canvas (Ash Maurya) for Nexus Decision — a Freelancer Financial OS_
 
 ### 1.1 Problem
 
@@ -499,4 +499,4 @@ Based on the full analysis:
 ---
 
 *Generated using: Identify Assumptions (New Product) · Analyze Feature Requests · Ideal Customer Profile · Lean Canvas*
-*Product: Nexus Live v5.2.x | March 2026*
+*Product: Nexus Decision v5.2.x | March 2026*

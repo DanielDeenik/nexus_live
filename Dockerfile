@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# ── Nexus Live — Dockerfile ───────────────────────────────────────────────────
+# ── Nexus Decision — Dockerfile ───────────────────────────────────────────────────
 # Multi-stage build: deps first, then app. Keeps image lean (~120MB).
 # Compatible with: Railway (Dockerfile mode), Render, Fly.io, any Docker host.
 # NOTE: Railway uses Railpack by default (railway.toml) which handles caching.

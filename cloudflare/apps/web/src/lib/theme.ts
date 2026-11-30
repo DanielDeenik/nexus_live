@@ -1,6 +1,6 @@
-// The LensIQ look, in one place. Tailwind reads these tokens (tailwind.config.ts) and the
-// charts read them here, so a colour changes once for the whole Nexus live web.
-// Taken from the LensIQ website (lensiq.company): paper ground, white cards with a hairline,
+// The Nexus Decision look, in one place. Tailwind reads these tokens (tailwind.config.ts) and the
+// charts read them here, so a colour changes once for the whole Nexus Decision web.
+// Taken from the original website design: paper ground, white cards with a hairline,
 // a lemon accent, a near-black band, Manrope headings, IBM Plex Sans body, IBM Plex Mono labels.
 
 export const palette = {
@@ -28,7 +28,7 @@ export const fonts = {
 export const series = { blue: '#257DE0', aqua: '#00866E', lemon: palette.lemon.deep } as const
 
 /** Fixed categorical order for charts with more series (the time sunburst). Light-mode reference
- *  order from the dataviz palette, with the LensIQ lemon in the yellow slot. Never cycled. */
+ *  order from the dataviz palette, with the lemon in the yellow slot. Never cycled. */
 export const categorical = [series.blue, '#F47230', series.aqua, series.lemon, '#EE7FAC', '#008A17', '#6A4CE2', '#EC4647']
 
 /** Chart furniture and roles. Text stays in the text inks; only marks carry series colour. */

@@ -1,4 +1,4 @@
-# Nexus Live — Onboarding Feature Request Analysis
+# Nexus Decision — Onboarding Feature Request Analysis
 **Product Goal**: Minimise time-to-value for a freelancer — get them from zero to a live cash-flow forecast and first outreach target in one sitting, with no missed steps or lost progress.
 
 **Method**: Opportunity Score = Importance × (1 − Satisfaction), 0–1 scale.
@@ -171,5 +171,5 @@ Sprint 3:
 
 ---
 
-*Generated: 2026-03-08 | Nexus Live Onboarding Analysis v1.0*
+*Generated: 2026-03-08 | Nexus Decision Onboarding Analysis v1.0*
 *Framework: Opportunity Score (Importance × (1 − Satisfaction))*
