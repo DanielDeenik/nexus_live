@@ -12,6 +12,8 @@ export interface NotionProps {
   item: string; date: string; amount: string; type: string; account: string; description: string;
   nexus_id: string; category: string; group: string; reviewed: string;
   tags: Record<string, string>;
+  /** Optional: a number property with the amount signed, minus for money out. */
+  signed?: string;
 }
 export interface NotionSettings {
   props: NotionProps;
@@ -32,6 +34,7 @@ export interface View {
   item: string; date: string; amount: number; type: string; account: string; description: string;
   category: string | null; group: string | null; reviewed: boolean;
   tags: Record<string, string | null>;
+  signed?: number;
 }
 
 export interface Change {
@@ -74,6 +77,7 @@ export function lineView(l: NotionLine, s: NotionSettings, labels: Labels): View
     group: l.category_group ?? s.groups[l.category] ?? null,
     reviewed: l.review_status === "confirmed",
     tags,
+    ...(s.props.signed ? { signed: round2(Number(l.amount)) } : {}),
   };
 }
 
@@ -96,6 +100,7 @@ export function toProperties(v: View, nexusId: string, s: NotionSettings): Recor
     [p.reviewed]: { checkbox: v.reviewed },
   };
   for (const [dim, name] of Object.entries(p.tags)) out[name] = select(v.tags[dim] ?? null);
+  if (p.signed) out[p.signed] = { number: v.signed ?? null };
   return out;
 }
 
@@ -127,6 +132,7 @@ export function pageView(page: Json, s: NotionSettings): PageRead {
       group: sel(p.group),
       reviewed: prop(p.reviewed).checkbox === true,
       tags,
+      ...(p.signed ? { signed: round2(Number(prop(p.signed).number ?? 0)) } : {}),
     },
   };
 }
@@ -134,11 +140,12 @@ export function pageView(page: Json, s: NotionSettings): PageRead {
 function canon(v: View | null | undefined): string {
   if (!v) return "";
   const tags = Object.keys(v.tags ?? {}).sort().map((k) => [k, v.tags[k] ?? null]);
-  return JSON.stringify([v.item, v.date, round2(v.amount), v.type, v.account, v.description, v.category ?? null, v.group ?? null, !!v.reviewed, tags]);
+  return JSON.stringify([v.item, v.date, round2(v.amount), v.type, v.account, v.description, v.category ?? null, v.group ?? null, !!v.reviewed, tags,
+    v.signed === undefined ? null : round2(v.signed)]);
 }
 export const sameView = (a: View | null | undefined, b: View | null | undefined) => canon(a) === canon(b);
 
-const BANK: (keyof View)[] = ["item", "date", "amount", "type", "account", "description"];
+const BANK: (keyof View)[] = ["item", "date", "amount", "type", "account", "description", "signed"];
 
 export interface PullPlan {
   applies: { txn: string; change: Change }[];
@@ -210,6 +217,7 @@ export function missingProperties(schema: Record<string, { type?: string }>, s: 
     [p.item, "title"], [p.date, "date"], [p.amount, "number"], [p.type, "select"], [p.account, "rich_text"],
     [p.description, "rich_text"], [p.nexus_id, "rich_text"], [p.category, "select"], [p.group, "select"], [p.reviewed, "checkbox"],
     ...Object.values(p.tags).map((n): [string, string] => [n, "select"]),
+    ...(p.signed ? [[p.signed, "number"] as [string, string]] : []),
   ];
   return want.filter(([name, type]) => schema?.[name]?.type !== type).map(([name, type]) => `${name} (${type})`);
 }

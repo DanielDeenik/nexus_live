@@ -174,3 +174,18 @@ Deno.test("client: keeps the pace, retries once on 429 and names the failing cal
   assertEquals(calls[0].version, "2025-09-03");
   for (let i = 1; i < calls.length; i++) assertEquals(calls[i].at - calls[i - 1].at >= 45, true);
 });
+
+Deno.test("signed amount: written only when configured, minus for money out, plus for money in, put back when edited", () => {
+  const withSigned = { ...settings, props: { ...settings.props, signed: "Signed amount" } };
+  const out = lineView(line(), withSigned, labels);
+  assertEquals([out.amount, out.signed], [42.5, -42.5]);
+  assertEquals(lineView(line({ amount: 18 }), withSigned, labels).signed, 18);
+  assertEquals(toProperties(out, "t1", withSigned)["Signed amount"], { number: -42.5 });
+  assertEquals("signed" in lineView(line(), settings, labels), false);
+  assertEquals("Signed amount" in toProperties(view(), "t1", settings), false);
+  const l = line({ page_id: "p1", synced: out, link_status: "active" });
+  const p = page(out);
+  const withEdit = { ...p, properties: { ...p.properties, "Signed amount": { type: "number", number: 5 } } };
+  assertEquals(planPull([l], [withEdit], withSigned, labels).repush, ["t1"]);
+  assertEquals(missingProperties({}, withSigned).includes("Signed amount (number)"), true);
+});

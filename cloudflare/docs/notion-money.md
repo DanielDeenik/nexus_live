@@ -6,14 +6,14 @@ Every bank line from `notion.sync_from` on is a page in a Notion database. You c
 
 | Field | Owner | In Notion |
 |---|---|---|
-| Item, Date, Amount, Type, Account, Description | the bank (Nexus) | written by Nexus; an edit is written back over |
+| Item, Date, Amount, Type, Account, Description, Signed amount | the bank (Nexus) | written by Nexus; an edit is written back over |
 | Nexus category | Notion | change it and the rules leave the line alone; clear it and the rules take it back |
-| Category (group) | Notion | follows the category through `notion.category_groups`; set it by hand and it stays |
+| Category (group) | Notion | a shop rule (`notion.shop_groups`) first, else the category through `notion.category_groups`; set it by hand and it stays |
 | Serves, Project, Worth it | Notion | tags of `tags.dimensions`; a cleared tag goes back to the rules |
 | Reviewed | Notion | ticked with a Worth it tag, the line is confirmed |
 | Nexus ID | Nexus | the key of the line; do not edit |
 
-Amount is the size of the line; Type carries its direction (Income, Expense, Transfer for own-account moves).
+Amount is the size of the line; Type carries its kind (Income, Expense, Transfer for own-account moves). Signed amount, when `notion.properties` names it, is the amount with its sign: minus for money out, plus for money in.
 Pages you add yourself (assets, liabilities) have no Nexus ID and are left alone. A page you delete is not made again.
 
 ## How a run works
@@ -33,4 +33,4 @@ Pages you add yourself (assets, liabilities) have no Nexus ID and are left alone
 
 In the migration: `notion.api_base`, `notion.api_version`, `notion.requests_per_second`, `notion.max_writes_per_run`, `notion.max_reads_per_run`, `notion.run_lock_seconds`, `notion.pull_overlap_seconds`, `notion.properties`, `notion.types`.
 
-Personal, loaded with SQL and not in the repo: `notion.data_source_id`, `notion.sync_from`, `notion.category_groups` (Nexus category to group).
+Personal, loaded with SQL and not in the repo: `notion.data_source_id`, `notion.sync_from`, `notion.category_groups` (Nexus category to group), `notion.shop_groups` (shop rules: a regex on shop, payee or description, the group, optionally only money out or in).
