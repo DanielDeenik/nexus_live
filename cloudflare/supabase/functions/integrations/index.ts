@@ -8,12 +8,15 @@
 // POST { action: "google_settings", drive_folder_id } signed in
 // POST { action: "wise_connect", token, profile_id? } signed in
 // POST { action: "moneybird_connect", token, administration_id? } signed in
+// POST { action: "notion_connect", token, data_source_id? } signed in; the Money
+//      database must be shared with the integration and carry the notion.properties
 // POST { action: "disconnect", provider }             signed in
 import { adminClient, requireEnv, userIdFromRequest } from "../_shared/client.ts";
 import { loadConfig } from "../_shared/config.ts";
 import { json, preflight } from "../_shared/cors.ts";
 import { claimState, peekState, redirectUri, saveConnection, signState } from "../_shared/connect.ts";
 import { administrations, mbClient } from "../_shared/moneybird.ts";
+import { missingProperties, notionClient, NotionError, parseSettings } from "../_shared/notion.ts";
 
 export async function handler(req: Request): Promise<Response> {
   const pf = preflight(req);
@@ -116,6 +119,32 @@ export async function handler(req: Request): Promise<Response> {
         }
         await saveConnection(db, userId, "moneybird", token, { account_label: pick.name, settings: { administration_id: pick.id } });
         return json({ ok: true, administration: pick });
+      }
+      case "notion_connect": {
+        const token = String(body.token ?? "").trim();
+        if (!token) return json({ error: "token required" }, 400);
+        const cfg = await loadConfig(db);
+        const dataSourceId = String(body.data_source_id ?? cfg["notion.data_source_id"] ?? "").trim();
+        if (!dataSourceId) return json({ error: "app_config notion.data_source_id is missing" }, 503);
+        for (const k of ["notion.api_base", "notion.api_version", "notion.requests_per_second"]) {
+          if (!cfg[k]) return json({ error: `app_config ${k} is missing` }, 503);
+        }
+        const client = notionClient(cfg["notion.api_base"], cfg["notion.api_version"], token, Number(cfg["notion.requests_per_second"]));
+        let ds: { title?: { plain_text?: string }[]; properties?: Record<string, { type?: string }> };
+        try {
+          ds = await client.call("GET", `/data_sources/${dataSourceId}`);
+        } catch (e) {
+          const status = e instanceof NotionError ? e.status : 0;
+          const why = status === 401 ? "Notion rejected the token"
+            : status === 404 ? "the Money database is not shared with this integration (in Notion: the database, ..., Connections, add it)"
+            : (e as Error).message;
+          return json({ error: why }, 400);
+        }
+        const missing = missingProperties(ds.properties ?? {}, parseSettings(cfg));
+        if (missing.length) return json({ error: `the Money database lacks ${missing.join(", ")}`, missing }, 409);
+        const title = (ds.title ?? []).map((t) => t.plain_text ?? "").join("") || dataSourceId;
+        await saveConnection(db, userId, "notion", token, { account_label: title, settings: { data_source_id: dataSourceId } });
+        return json({ ok: true, database: title });
       }
       case "disconnect": {
         await db.from("integration_connections").update({ status: "revoked" }).eq("user_id", userId).eq("provider", body.provider);

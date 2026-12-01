@@ -7,10 +7,10 @@ import { supabase } from '../../lib/supabase'
 import { type Profile, callNexus, loadProfile, loadRegions } from '../../lib/nexus'
 import { ModelsCard } from './ModelsCard'
 
-interface Connection { provider: 'google' | 'wise'; status: string; account_label: string | null; last_error: string | null; settings: Record<string, unknown>; connected_at: string }
+interface Connection { provider: 'google' | 'wise' | 'notion'; status: string; account_label: string | null; last_error: string | null; settings: Record<string, unknown>; connected_at: string }
 const input = 'rounded-lg bg-card border-line text-ink text-sm'
 
-/** Agents section of Settings: work calendar, Google and Wise. */
+/** Agents section of Settings: work calendar, Google, Wise and Notion. */
 export function AgentsSection() {
   const [params] = useSearchParams()
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -18,6 +18,7 @@ export function AgentsSection() {
   const [conns, setConns] = useState<Connection[]>([])
   const [msg, setMsg] = useState(params.get('connected') ? `Connected ${params.get('connected')}.` : params.get('integration_error') ? `Connection failed: ${params.get('integration_error')}` : '')
   const [wiseToken, setWiseToken] = useState('')
+  const [notionToken, setNotionToken] = useState('')
   const [folder, setFolder] = useState('')
   const navigate = useNavigate()
   const finishing = useRef(false)
@@ -60,6 +61,7 @@ export function AgentsSection() {
   if (!profile) return <div id="agents" className="flex justify-center p-12"><LoadingSpinner /></div>
   const google = conns.find((c) => c.provider === 'google' && c.status === 'active')
   const wise = conns.find((c) => c.provider === 'wise' && c.status === 'active')
+  const notion = conns.find((c) => c.provider === 'notion' && c.status !== 'revoked')
 
   return (
     <section id="agents" className="space-y-6 scroll-mt-20">
@@ -118,6 +120,20 @@ export function AgentsSection() {
           <button onClick={() => run(async () => { await callNexus('integrations', { action: 'wise_connect', token: wiseToken }); setWiseToken('') }, 'Wise connected.')} className="rounded-lg bg-ink hover:bg-night-2 text-white text-sm px-4 py-2">{wise ? 'Replace token' : 'Connect Wise'}</button>
         </div>
         <p className="text-xs text-muted mt-2">Tokens are stored encrypted in Supabase Vault and never returned to the browser.</p>
+      </Card>
+
+      <Card>
+        <CardHeader title="Notion Money" subtitle="Every bank line goes to your Money database. Category, group, tags and Reviewed set there come back here; amounts, dates and accounts stay as the bank has them." action={notion?.status === 'active' ? <span className="text-xs text-good flex items-center gap-1"><CheckCircle2 size={12} /> {notion.account_label}</span> : null} />
+        {notion?.last_error && <p className="text-sm text-lemon-ink flex items-center gap-2 mb-3"><AlertTriangle size={14} /> Last run: {notion.last_error}</p>}
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-muted flex-1">Internal integration secret (Notion, Settings, Connections, Develop or manage integrations)
+            <input type="password" value={notionToken} onChange={(e) => setNotionToken(e.target.value)} className={`${input} block w-full mt-1`} autoComplete="off" />
+          </label>
+          <button onClick={() => run(async () => { await callNexus('integrations', { action: 'notion_connect', token: notionToken }); setNotionToken('') }, 'Notion connected. The first lines appear within ten minutes.')} className="rounded-lg bg-ink hover:bg-night-2 text-white text-sm px-4 py-2">{notion ? 'Replace secret' : 'Connect Notion'}</button>
+          {notion && <button onClick={() => run(() => callNexus('notion', { mode: 'sync' }), 'Notion synced.')} className="rounded-lg border border-line text-ink text-sm px-3 py-2">Sync now</button>}
+          {notion && <button onClick={() => run(() => callNexus('integrations', { action: 'disconnect', provider: 'notion' }), 'Notion disconnected.')} className="text-sm text-muted underline">Disconnect</button>}
+        </div>
+        <p className="text-xs text-muted mt-2">Share the Money database with the integration first (the database, its menu, Connections).</p>
       </Card>
     </section>
   )

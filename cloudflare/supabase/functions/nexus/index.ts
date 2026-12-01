@@ -3,9 +3,10 @@
 //   /functions/v1/nexus/tax-agent       VAT and income tax drafts
 //   /functions/v1/nexus/forecast        live tax, payments, investing and BV forecast
 //   /functions/v1/nexus/review-decide   human decisions on review items
-//   /functions/v1/nexus/integrations    Google and Wise connections (+ every consent callback)
+//   /functions/v1/nexus/integrations    Google, Wise, Moneybird and Notion connections (+ every consent callback)
 //   /functions/v1/nexus/accounts        Accounts screen: balances, freshness, needs, bank/eToro/Wise sync
 //   /functions/v1/nexus/moneybird       the books: receipts prove cost lines, sales invoices pair with invoices
+//   /functions/v1/nexus/notion          the Notion Money database: bank lines out, classification back
 //   /functions/v1/nexus/admin           service-only maintenance (scheduler secret)
 //   /functions/v1/nexus/dtrack-ingest   Relay pushes confirmed time into DTrack (device token)
 //   /functions/v1/nexus/recruiter       recruiter agent (LangGraph) and role monitor
@@ -24,6 +25,7 @@ import { handler as recruiter } from "../recruiter/index.ts";
 import { handler as linkedin } from "../linkedin/index.ts";
 import { handler as models } from "../models/index.ts";
 import { handler as moneybird } from "../moneybird/index.ts";
+import { handler as notion } from "../notion/index.ts";
 import { handler as modelBatch } from "../model-batch/index.ts";
 import { json, preflight } from "../_shared/cors.ts";
 
@@ -40,6 +42,7 @@ const routes: Record<string, (req: Request) => Promise<Response>> = {
   "linkedin": linkedin,
   "models": models,
   "moneybird": moneybird,
+  "notion": notion,
   "model-batch": modelBatch,
 };
 
