@@ -1,13 +1,17 @@
 -- Money now: one page that starts from what the bank says you have.
---   * Every account shows its balance, where it comes from (the bank's own figure, or
---     the lines Nexus has) and how old it is. Closed accounts at zero without a feed are left out.
+--   * Every account shows its balance, where it comes from and how old it is: the bank's own
+--     figure; or the lines Nexus has, plus every transfer seen on another account since the last
+--     line (money.followed_accounts: a savings account the bank feed cannot show, followed through
+--     the current account it moves money with); else the lines alone. Closed accounts at zero
+--     without a feed are left out.
 --   * Free to spend: cash, less the tax to set aside, less the fixed costs still due this month;
 --     and the same once the invoices you sent are paid.
 --   * This month in and out by the Notion Category you classify with; own transfers left out.
 --   * Business costs from the expense agent, with the ones still missing a receipt.
 --   * Tax, investments and a daily net worth snapshot for the trend.
 --   * Freshness of every feed, so no number is read without its date.
--- Settings in app_config: accounts.refresh_min_minutes, money.transfer_groups, money.trend_days, money.feed_labels.
+-- Settings in app_config: accounts.refresh_min_minutes, money.transfer_groups, money.trend_days, money.feed_labels,
+-- and (personal, loaded with SQL) money.followed_accounts: [{"source", "account", "iban_match": "<regex on counterparty IBAN>"}].
 
 create or replace function public.nx_money_now()
 returns jsonb
@@ -21,7 +25,7 @@ declare
   v_groups jsonb; v_transfer text[]; v_stale integer; v_trend integer; v_since date;
   v_g jsonb; v_accounts jsonb; v_cash numeric; v_tax numeric; v_fixed numeric;
   v_month_rows jsonb; v_in numeric; v_out numeric;
-  v_business jsonb; v_fresh jsonb; v_trend_rows jsonb; v_labels jsonb; v_recv numeric;
+  v_business jsonb; v_fresh jsonb; v_trend_rows jsonb; v_labels jsonb; v_recv numeric; v_followed jsonb;
 begin
   if v_user is null then raise exception 'not signed in'; end if;
   select value::jsonb into v_groups from app_config where key = 'notion.category_groups';
@@ -31,6 +35,7 @@ begin
   if v_transfer is null or v_stale is null or v_trend is null then raise exception 'app_config money.transfer_groups, accounts.stale_days or money.trend_days is missing'; end if;
   select value::date into v_since from app_config where key = 'moneybird.sync_from';
   select coalesce(value::jsonb, '{}'::jsonb) into v_labels from app_config where key = 'money.feed_labels';
+  select coalesce(value::jsonb, '[]'::jsonb) into v_followed from app_config where key = 'money.followed_accounts';
 
   -- Tax, fixed costs and investments as the rest of Nexus counts them.
   v_g := nx_glance_facts();
@@ -39,7 +44,7 @@ begin
   with acc as (
     select a.label, a.kind, a.source, a.account, a.include_in_cash,
            round(a.opening_balance + coalesce(t.total, 0), 2) as from_lines, t.last_booked,
-           b.balance as bank_balance, b.synced_at as bank_at
+           b.balance as bank_balance, b.synced_at as bank_at, mv.moved, mv.moved_to
     from nx_accounts a
     left join lateral (
       select sum(x.amount) as total, max(x.booked_on) as last_booked
@@ -52,13 +57,21 @@ begin
       where l.user_id = a.user_id and l.status <> 'revoked' and e ->> 'source' = a.source and e ->> 'account' = a.account
       limit 1
     ) b on true
+    left join lateral (
+      -- A followed account: money that moved to or from it on your other accounts since its last line.
+      select sum(-y.amount) as moved, max(y.booked_on) as moved_to
+      from jsonb_array_elements(coalesce(v_followed, '[]'::jsonb)) r
+      join nx_transactions y on y.user_id = a.user_id and not (y.source = a.source and y.account = a.account)
+        and y.counterparty_iban ~* (r ->> 'iban_match') and y.booked_on > coalesce(t.last_booked, a.opening_date)
+      where r ->> 'source' = a.source and r ->> 'account' = a.account
+    ) mv on true
     where a.user_id = v_user
   ), shown as (
-    select *, coalesce(bank_balance, from_lines) as balance,
-           case when bank_balance is not null then 'bank' else 'lines' end as balance_from,
-           coalesce(bank_at, last_booked::timestamptz) as as_of
+    select *, coalesce(bank_balance, from_lines + coalesce(moved, 0)) as balance,
+           case when bank_balance is not null then 'bank' when moved is not null then 'transfers' else 'lines' end as balance_from,
+           coalesce(bank_at, greatest(last_booked, moved_to)::timestamptz) as as_of
     from acc
-    where bank_balance is not null or from_lines <> 0
+    where bank_balance is not null or from_lines + coalesce(moved, 0) <> 0
   )
   select coalesce(jsonb_agg(jsonb_build_object(
            'label', label, 'kind', kind, 'balance', balance, 'balance_from', balance_from, 'as_of', as_of,

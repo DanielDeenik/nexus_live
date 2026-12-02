@@ -1,7 +1,7 @@
 // Money now page rules on made-up figures: when a number is from, which invoices the
 // "after invoices" figure waits on, and the bar behind each month row.
 import { assertEquals } from "jsr:@std/assert@1";
-import { type MoneyGroup, outShare, receivableDates, whenLabel } from "../../apps/web/src/lib/moneyNow.ts";
+import { type MoneyGroup, outShare, receivableDates, signed, whenLabel } from "../../apps/web/src/lib/moneyNow.ts";
 
 const now = new Date("2026-12-02T09:30:00Z");
 
@@ -28,4 +28,12 @@ Deno.test("bars: the biggest money out fills the row, money in only has none", (
   const groups: MoneyGroup[] = [{ group: "Business Expense", out: 200, in: 0, lines: 2 }, { group: "Food", out: 50, in: 0, lines: 1 }, { group: "Refunds", out: 0, in: 10, lines: 1 }];
   assertEquals(groups.map((g) => outShare(groups, g)), [1, 0.25, 0]);
   assertEquals(outShare([], { group: "x", out: 0, in: 0, lines: 0 }), 0);
+});
+
+Deno.test("signed: plus and green in, minus and red out, zero plain, cents rounded first", () => {
+  const f = (x: number) => `EUR ${x}`;
+  assertEquals(signed(1100, f), { text: "+EUR 1100", tone: "good" });
+  assertEquals(signed(-20000, f), { text: "\u2212EUR 20000", tone: "bad" });
+  assertEquals(signed(0, f), { text: "EUR 0", tone: "muted" });
+  assertEquals(signed(-0.004, f), { text: "EUR 0", tone: "muted" });
 });

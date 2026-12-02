@@ -5,8 +5,9 @@ export interface MoneyAccount {
   label: string
   kind: string
   balance: number
-  /** 'bank': the bank's own figure; 'lines': worked out from the transactions Nexus has. */
-  balance_from: 'bank' | 'lines'
+  /** 'bank': the bank's own figure; 'transfers': the last lines plus the transfers seen on
+   *  your other accounts since; 'lines': worked out from the transactions Nexus has. */
+  balance_from: 'bank' | 'transfers' | 'lines'
   as_of: string | null
   stale: boolean
   in_cash: boolean
@@ -62,4 +63,18 @@ export function receivableDates(rows: MoneyReceivable[] | null): string[] {
 export function outShare(groups: MoneyGroup[], g: MoneyGroup): number {
   const max = groups.reduce((m, x) => Math.max(m, x.out), 0)
   return max > 0 ? g.out / max : 0
+}
+
+/** An amount with its sign always shown: plus and green for money in, minus and red for money out. */
+export function signed(n: number, format: (x: number) => string): { text: string; tone: 'good' | 'bad' | 'muted' } {
+  const r = Math.round(n * 100) / 100
+  if (r === 0) return { text: format(0), tone: 'muted' }
+  return { text: `${r > 0 ? '+' : '\u2212'}${format(Math.abs(r))}`, tone: r > 0 ? 'good' : 'bad' }
+}
+
+/** What each way of getting a balance is called on the page. */
+export const BALANCE_FROM: Record<MoneyAccount['balance_from'], string> = {
+  bank: 'Bank',
+  transfers: 'From your transfers',
+  lines: 'Transactions',
 }

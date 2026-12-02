@@ -6,7 +6,7 @@ import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { Chip, PageHeader } from '../components/time/ui'
 import { supabase } from '../lib/supabase'
 import { callNexus, eur, money } from '../lib/nexus'
-import { type MoneyNow as Data, outShare, receivableDates, whenLabel } from '../lib/moneyNow'
+import { BALANCE_FROM, type MoneyNow as Data, outShare, receivableDates, signed, whenLabel } from '../lib/moneyNow'
 
 // Money now: what you have today, starting from the bank's own figures. Every number says
 // when it is from. On opening, the banks are fetched again (the bank lets Nexus do that
@@ -35,6 +35,12 @@ function Section({ title, aside, children }: { title: string; aside?: React.Reac
 }
 
 const day = (d: string, now: Date) => whenLabel(d, now)
+
+/** An amount with its sign: plus and green for money in, minus and red for money out. */
+function Amount({ value, strong }: { value: number; strong?: boolean }) {
+  const s = signed(value, eur)
+  return <span className={`tabular-nums ${strong ? 'font-semibold' : 'font-medium'} ${s.tone === 'good' ? 'text-good' : s.tone === 'bad' ? 'text-bad' : 'text-muted'}`}>{s.text}</span>
+}
 
 export function MoneyNow() {
   const [data, setData] = useState<Data | null>(null)
@@ -94,23 +100,23 @@ export function MoneyNow() {
         <Big label="Cash" value={eur(data.cash)} hint={`${data.accounts.filter((a) => a.in_cash).length} accounts`} />
         <Big label={data.tax_label ?? 'Tax to set aside'} value={eur(data.tax_set_aside)}
           hint={data.tax.computed_at ? `Worked out ${whenLabel(data.tax.computed_at, now)}` : undefined} />
-        <Big label="Free to spend now" value={eur(data.free_to_spend)} tone={data.free_to_spend < 0 ? 'bad' : 'good'}
+        <Big label="Free to spend now" value={signed(data.free_to_spend, eur).text} tone={data.free_to_spend < 0 ? 'bad' : 'good'}
           hint={`Cash less tax and ${eur(data.fixed_left)} fixed costs still due this month`} />
-        <Big label="Free once invoices are paid" value={eur(data.free_after_receivables)} tone={data.free_after_receivables < 0 ? 'bad' : 'good'}
+        <Big label="Free once invoices are paid" value={signed(data.free_after_receivables, eur).text} tone={data.free_after_receivables < 0 ? 'bad' : 'good'}
           hint={due.length ? `${eur(data.receivable ?? 0)} due ${due.map((d) => day(d, now)).join(' and ')}` : 'No invoices outstanding'} />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Section title="Accounts" aside="Bank: the bank's own figure. Transactions: worked out from the lines Nexus has.">
+        <Section title="Accounts" aside="Bank: the bank's own figure. From your transfers: the last figure plus every move seen on your other accounts since. Transactions: worked out from the lines Nexus has.">
           <table className="w-full text-sm">
             <tbody>
               {data.accounts.map((a) => (
                 <tr key={a.label} className="border-t border-line">
                   <td className="py-2 text-body">{a.label}{!a.in_cash && <span className="text-muted"> (not in cash)</span>}</td>
-                  <td className="py-2 text-right tabular-nums text-ink font-medium">{eur(a.balance)}</td>
+                  <td className="py-2 text-right"><Amount value={a.balance} /></td>
                   <td className="py-2 pl-3 text-right whitespace-nowrap">
                     <Chip tone={a.stale ? 'warn' : a.balance_from === 'bank' ? 'good' : 'muted'}>
-                      {a.balance_from === 'bank' ? 'Bank' : 'Transactions'} {whenLabel(a.as_of, now)}
+                      {BALANCE_FROM[a.balance_from]} {whenLabel(a.as_of, now)}
                     </Chip>
                   </td>
                 </tr>
@@ -121,10 +127,19 @@ export function MoneyNow() {
 
         <Section title="This month" aside={`From ${day(data.month.from, now)}, by your Notion Category; moves between your own accounts left out`}>
           <div className="flex gap-6 text-sm">
-            <span className="text-muted">In <span className="text-ink font-medium tabular-nums">{eur(data.month.in)}</span></span>
-            <span className="text-muted">Out <span className="text-ink font-medium tabular-nums">{eur(data.month.out)}</span></span>
+            <span className="text-muted">In <Amount value={data.month.in} /></span>
+            <span className="text-muted">Out <Amount value={-data.month.out} /></span>
+            <span className="text-muted">Net <Amount value={data.month.in - data.month.out} strong /></span>
           </div>
           <table className="w-full text-sm">
+            <thead>
+              <tr className="text-xs text-muted">
+                <th className="py-1 text-left font-normal">Category</th><th />
+                <th className="py-1 pl-3 text-right font-normal">In</th>
+                <th className="py-1 pl-3 text-right font-normal">Out</th>
+                <th className="py-1 pl-3 text-right font-normal">Lines</th>
+              </tr>
+            </thead>
             <tbody>
               {data.month.groups.map((g) => (
                 <tr key={g.group} className="border-t border-line">
@@ -134,7 +149,8 @@ export function MoneyNow() {
                       <div className="h-2 rounded-full bg-ink" style={{ width: `${Math.round(outShare(data.month.groups, g) * 100)}%` }} />
                     </div>
                   </td>
-                  <td className="py-2 pl-3 text-right tabular-nums text-ink">{g.out ? eur(-g.out) : ''}{g.in ? ` +${eur(g.in)}` : ''}</td>
+                  <td className="py-2 pl-3 text-right">{g.in ? <Amount value={g.in} /> : ''}</td>
+                  <td className="py-2 pl-3 text-right">{g.out ? <Amount value={-g.out} /> : ''}</td>
                   <td className="py-2 pl-3 text-right text-xs text-muted">{g.lines}</td>
                 </tr>
               ))}
@@ -168,13 +184,13 @@ export function MoneyNow() {
                 <tr key={i.label} className="border-t border-line">
                   <td className="py-2 text-body">{i.label}</td>
                   <td className="py-2 text-right tabular-nums text-ink">{i.currency !== data.currency ? money(i.amount, i.currency) : ''}</td>
-                  <td className="py-2 pl-3 text-right tabular-nums text-ink font-medium">{i.amount_eur != null ? eur(i.amount_eur) : 'no rate'}</td>
+                  <td className="py-2 pl-3 text-right">{i.amount_eur != null ? <Amount value={i.amount_eur} /> : 'no rate'}</td>
                   <td className="py-2 pl-3 text-right text-xs text-muted whitespace-nowrap">{whenLabel(i.as_of, now)}</td>
                 </tr>
               ))}
               <tr className="border-t border-line">
                 <td className="py-2 text-body font-medium">Net worth</td><td />
-                <td className="py-2 pl-3 text-right tabular-nums text-ink font-semibold">{eur(data.net_worth)}</td><td />
+                <td className="py-2 pl-3 text-right"><Amount value={data.net_worth} strong /></td><td />
               </tr>
             </tbody>
           </table>
