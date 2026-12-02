@@ -177,7 +177,7 @@ export function MoneyNow() {
           <Link to="/income" className="text-sm underline text-body">Income and tax in full</Link>
         </Section>
 
-        <Section title="Investments and net worth" aside="Net worth: cash, investments and invoices due, less tax to set aside">
+        <Section title="Investments and net worth" aside="Net worth: cash and investments, less tax to set aside">
           <table className="w-full text-sm">
             <tbody>
               {(data.investment_rows ?? []).map((i) => (

@@ -6,17 +6,17 @@ The start page of Nexus Decision. It begins with what the bank says you have, an
 
 | Block | Where it comes from |
 |---|---|
-| Cash | Each account's balance: the bank's own figure where the bank feeds it (Enable Banking), else opening balance plus the lines Nexus has. Accounts at zero without a feed (closed) are left out. An account older than `accounts.stale_days` is flagged. |
+| Cash | Each account's balance: the bank's own figure where the bank feeds it (Enable Banking); for an account in `money.followed_accounts` (a savings account the bank feed cannot show), its last figure plus every transfer to or from it seen on your other accounts since; else opening balance plus the lines Nexus has. Accounts at zero without a feed (closed) are left out. An account older than `accounts.stale_days` is flagged. |
 | Tax to set aside | The live tax forecast (`nx_tax_forecast_live`), as the rest of Nexus counts it. |
 | Free to spend now | Cash less tax to set aside less fixed costs still due this month. |
 | Free once invoices are paid | The same plus the invoices you sent that are not paid yet, with their due dates. |
 | This month | Money in and out by the Notion Category (`category_group`, else `notion.category_groups`), leaving out own transfers and `money.transfer_groups`. |
 | Business costs | The expense agent's `expenses`: this month, this year, and how many have no receipt since `moneybird.sync_from`. |
 | Tax | Owed on income so far, by year end, and the filing date. |
-| Investments and net worth | eToro and Wise at the newest ECB rate; net worth is cash plus investments plus invoices due, less tax. A snapshot a night (`nexus-net-worth`, 23:55) builds the trend over `money.trend_days`. |
+| Investments and net worth | eToro and Wise at the newest ECB rate; net worth is cash plus investments less tax to set aside, the same sum the snapshot table works out itself. Invoices still due are not in it. A snapshot a night (`nexus-net-worth`, 23:55) builds the trend over `money.trend_days`. |
 | How fresh | When each feed last brought in new figures. |
 
-All of it comes from one call, `nx_money_now()`.
+All of it comes from one call, `nx_money_now()`. Every amount on the page carries its sign: plus and green for money in, minus and red for money out.
 
 ## How fresh the figures are
 
