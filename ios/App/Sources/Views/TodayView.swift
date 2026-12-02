@@ -111,8 +111,9 @@ func follow(_ item: Glance.Item, in glance: Glance, router: AppRouter, openURL: 
 
 // MARK: Today
 
-/// Today: what is yours after tax as one ring, the next thing to do, and how much is slipping.
-/// The target, the sliders and the reviews are one tap down.
+/// Today: Money now (cash, the tax to set aside, free to spend now and once invoices are paid),
+/// anything that needs you, the next thing to do and how much is slipping. Every balance says where
+/// it comes from and when; Money now in full, a month, the target and the reviews are one tap down.
 struct TodayView: View {
     @EnvironmentObject private var ledger: Ledger
     @EnvironmentObject private var router: AppRouter
@@ -124,20 +125,22 @@ struct TodayView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 16) {
+                    if let money = ledger.moneyNow {
+                        freshness(money)
+                        MoneyNotes(data: money)
+                        MoneyTiles(data: money)
+                    } else if let problem = ledger.moneyNowError {
+                        ContentUnavailableView("Money now could not load", systemImage: "exclamationmark.triangle",
+                                               description: Text(problem))
+                    }
                     if let glance = ledger.glance {
-                        Ring(arcs: GlanceMath.arcs(glance.today.slices)) {
-                            RingCentre(amount: glance.today.yours, caption: glance.today.caption, currency: ledger.baseCurrency)
-                        }
-                        .frame(width: 232, height: 232)
-                        .padding(.top, 4)
-                        LegendCard(slices: glance.today.slices, currency: ledger.baseCurrency)
                         if let next = glance.today.next { nextCard(next, glance) }
                         links(glance)
                     } else if let problem = ledger.glanceError {
                         ContentUnavailableView("Today could not load", systemImage: "exclamationmark.triangle",
                                                description: Text(problem))
-                    } else {
+                    } else if ledger.moneyNow == nil {
                         ProgressView().padding(.top, 120)
                     }
                 }
@@ -167,7 +170,15 @@ struct TodayView: View {
                     } label: { Image(systemName: "plus") }
                 }
             }
-            .refreshable { await ledger.reload() }
+            .refreshable {
+                await ledger.reload()
+                await ledger.fetchBanks(force: false)
+            }
+            // Opening Today fetches the banks again; the server skips it when the last fetch is recent.
+            .task {
+                if ledger.moneyNow == nil { await ledger.reloadMoneyNow() }
+                await ledger.fetchBanks(force: false)
+            }
             .sheet(isPresented: $loggingCost) { LogView() }
             .receiptCapture(pickPhoto: $pickPhoto, takePhoto: $takePhoto)
         }
@@ -191,8 +202,25 @@ struct TodayView: View {
         .buttonStyle(.plain)
     }
 
+    /// When the figures are from, and whether the bank is being fetched right now.
+    private func freshness(_ money: MoneyNow) -> some View {
+        HStack(spacing: 6) {
+            if ledger.fetchingBanks {
+                ProgressView().controlSize(.mini)
+                Text("Fetching from the bank")
+            } else {
+                Text("Figures of \(MoneyNowMath.when(money.as_of))")
+            }
+            Spacer()
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+
     private func links(_ glance: Glance) -> some View {
         VStack(spacing: 0) {
+            NavigationLink { MoneyNowView() } label: { linkRow("Money now in full", icon: "banknote") }
+            Divider().padding(.leading, 52)
             if glance.month != nil {
                 NavigationLink { MonthView() } label: { linkRow("A month", icon: "chart.pie") }
                 Divider().padding(.leading, 52)
