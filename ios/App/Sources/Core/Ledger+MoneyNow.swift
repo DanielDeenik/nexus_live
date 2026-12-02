@@ -22,10 +22,31 @@ extension Ledger {
         do {
             let data = try await backend.function("accounts", ["action": force ? "sync" : "refresh"])
             let answer = try? JSONDecoder().decode(BankRefresh.self, from: data)
-            if force || answer?.refreshed == true { await reloadMoneyNow() }
+            if force || answer?.refreshed == true {
+                // The rings read the same money, so they move with it.
+                await reloadMoneyNow()
+                await reloadGlance()
+                await reloadLook()
+            }
         } catch {
             moneyNowError = error.localizedDescription
         }
+    }
+
+    /// Loads nx_look, the facts behind the rings. It fails on its own, like the glance.
+    func reloadLook() async {
+        do {
+            let raw = try await backend.rpc("nx_look", [:])
+            look = try JSONDecoder().decode(Look.self, from: JSONSerialization.data(withJSONObject: raw))
+            lookError = nil
+        } catch {
+            lookError = error.localizedDescription
+        }
+    }
+
+    /// The spending lines of one category from a day on, newest first: what a look-through row is made of.
+    func lines(category: String, from: String) -> [Transaction] {
+        transactions.filter { $0.category == category && $0.booked_on >= from }
     }
 
     /// Marks an alert (such as a tax pot top-up) as done, so it no longer shows.

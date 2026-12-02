@@ -43,6 +43,9 @@ final class Ledger: ObservableObject {
     @Published var moneyNow: MoneyNow?
     @Published var moneyNowError: String?
     @Published var fetchingBanks = false
+    /// The look-through (nx_look): the facts behind every ring, for the tables a slice opens.
+    @Published var look: Look?
+    @Published var lookError: String?
     // Tags on bank lines: the dimensions and their values (nx_tag_choices).
     @Published var tagChoices: [TagChoice] = []
 
@@ -88,6 +91,7 @@ final class Ledger: ObservableObject {
             summary = try JSONDecoder().decode(MoneySummary.self, from: JSONSerialization.data(withJSONObject: raw))
             await reloadGlance()
             await reloadMoneyNow()
+            await reloadLook()
             error = nil
             Task { await self.refreshOverview() }
             await reloadSpend()

@@ -174,6 +174,20 @@ enum GlanceMath {
         ]
     }
 
+    /// The arc under a tap on a ring of this size, reading the angle clockwise from the top. The
+    /// target reaches a stroke's width inside and outside the stroke, so a thumb finds a thin arc.
+    static func arc(x: Double, y: Double, width: Double, height: Double, lineWidth: Double, arcs: [RingArc]) -> String? {
+        let dx = x - width / 2
+        let dy = y - height / 2
+        // The stroke runs along a circle inset by half a stroke from the ring's square.
+        let radius = (min(width, height) - lineWidth) / 2
+        let distance = (dx * dx + dy * dy).squareRoot()
+        guard abs(distance - radius) <= lineWidth * 1.5 else { return nil }
+        var turn = atan2(dx, -dy) / (2 * Double.pi)
+        if turn < 0 { turn += 1 }
+        return arcs.first { turn >= $0.from && turn < $0.to }?.key
+    }
+
     /// The first rows the phone shows, and how many are left for the web look-through.
     static func shown(_ slipping: Glance.Slipping) -> (rows: [Glance.Item], rest: Int) {
         let rows = Array(slipping.items.prefix(max(slipping.shown, 0)))
