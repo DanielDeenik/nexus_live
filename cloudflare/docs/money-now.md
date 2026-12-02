@@ -27,3 +27,11 @@ All of it comes from one call, `nx_money_now()`. Every amount on the page carrie
 | Moneybird | Every quarter hour (`nexus-sync-moneybird`). |
 | Notion | Every ten minutes (`nexus-notion`). |
 | Amex | No feed yet: monthly statement import. |
+
+## Tax pot
+
+The tax to set aside lives in a Wise jar whose name matches `money.tax_pot.jar_match` (a EUR jar named Tax). Money now shows what is in it, what is needed (the tax to set aside) and what is still short.
+
+When a client payment lands in Wise, the quarter-hour job (`nexus-etoro`, action `quick`) sees a main balance rise by an open invoice's amount, within `money.payment_match.tolerance`, and raises an alert: put the payment times the forecast's set-aside rate in the tax jar; the rest is free to move on. Wise lets a personal API token read balances but not statements, and not move invested money, so you make the move in the Wise app. Mark the alert done on Money now.
+
+Turn on Wise Interest for the jar's currency in the Wise app if you want the pot invested until the tax is due: it is a money market fund, not a deposit.

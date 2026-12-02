@@ -18,6 +18,9 @@ export interface MoneyInvestment { label: string; currency: string; amount: numb
 export interface MoneyFeed { source: string; at: string | null; status: string; valid_until?: string | null }
 export interface MoneyTrendPoint { date: string; total: number; cash: number; investments: number; tax: number }
 
+export interface TaxPot { balance: number | null; jars: string[]; missing_rate: string[] | null; target: number; short: number; as_of: string | null }
+export interface MoneyAlert { id: string; kind: string; title: string; detail: string | null; at: string }
+
 export interface MoneyNow {
   as_of: string
   currency: string
@@ -40,6 +43,16 @@ export interface MoneyNow {
   tax: { year: number | null; owed_to_date: number | null; owed_year_end: number | null; file_before: string | null; computed_at: string | null }
   fresh: MoneyFeed[]
   trend: MoneyTrendPoint[]
+  /** The Wise jars that hold the tax to set aside; null when Wise has no such jar. */
+  tax_pot?: TaxPot | null
+  wise_connected?: boolean
+  alerts?: MoneyAlert[]
+}
+
+/** How full the tax pot is, from 0 to 1. */
+export function potShare(p: TaxPot): number {
+  if (!(p.target > 0)) return 1
+  return Math.max(0, Math.min(1, (p.balance ?? 0) / p.target))
 }
 
 /** When a figure is from: the time for today, the day and time for this year, else the date. */

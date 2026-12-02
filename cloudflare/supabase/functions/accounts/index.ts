@@ -10,7 +10,9 @@
 // POST { action: "sync" }                                  signed in: banks, Wise and eToro now
 // POST { action: "refresh" }                               signed in, when Nexus opens: the same, unless
 //                                                          the last sync is under accounts.refresh_min_minutes old
-// POST { action: "etoro" } with the service key            every user's eToro only (the quarter-hour job)
+// POST { action: "quick" } with the service key            every user's eToro and Wise (the quarter-hour job);
+//                                                          a client payment landing in Wise raises a tax pot alert
+// POST { action: "etoro" } with the service key            every user's eToro only
 // POST { action: "disconnect", service_id }                signed in
 // POST { action: "dismiss_need", code }                    signed in
 // POST {} with the service key                             every user: the daily sync
@@ -29,6 +31,7 @@ import {
   type AccountState, addDays, buildNeeds, type CatalogItem, dayBatches, mapAccounts, type NexusAccount, newRows, parseCatalog, type ServiceState,
 } from "../_shared/accounts.ts";
 import { round2 } from "../_shared/fiscal/params.ts";
+import { arrivals, arrivalText, type OpenInvoice, type WiseBalance } from "../_shared/taxPot.ts";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -201,6 +204,10 @@ async function syncWise(db: SupabaseClient, cfg: AppConfig, userId: string, conn
     const rows = balances.map((b) => ({
       user_id: userId, currency: b.currency, balance: Number(b.amount?.value ?? 0), is_jar: b.type === "SAVINGS", label: b.name ?? null, external_id: String(b.id),
     }));
+    const { data: before } = await db.from("wise_accounts").select("external_id, currency, balance, is_jar, label").eq("user_id", userId);
+    // A failing alert never holds back the balances; it shows in the run's result instead.
+    const raised = await taxPotAlerts(db, cfg, userId, ((before ?? []) as WiseBalance[]).map((b) => ({ ...b, balance: Number(b.balance) })), rows)
+      .catch((e: Error) => `tax pot alert failed: ${e.message}`);
     if (rows.length) {
       const { error } = await db.from("wise_accounts").upsert(rows, { onConflict: "user_id,external_id" });
       if (error) throw new Error(error.message);
@@ -209,11 +216,44 @@ async function syncWise(db: SupabaseClient, cfg: AppConfig, userId: string, conn
     const del = db.from("wise_accounts").delete().eq("user_id", userId);
     await (ids.length ? del.not("external_id", "in", `(${ids.join(",")})`) : del);
     await markConnection(db, userId, "wise", { status: "active", last_error: null, cursor: { as_of: new Date().toISOString(), balances: rows.length } });
-    return { service_id: "wise", ok: true, balances: rows.length };
+    return { service_id: "wise", ok: true, balances: rows.length, tax_pot_alerts: raised };
   } catch (e) {
     await markConnection(db, userId, "wise", { status: "error", last_error: (e as Error).message.slice(0, 300) });
     return { service_id: "wise", ok: false, error: (e as Error).message };
   }
+}
+
+/** A client payment that landed in Wise since the last read: an alert saying what goes in the tax jar. */
+async function taxPotAlerts(db: SupabaseClient, cfg: AppConfig, userId: string, before: WiseBalance[], after: WiseBalance[]): Promise<number> {
+  if (!before.length) return 0;
+  const match = JSON.parse(text(cfg, "money.payment_match")) as { tolerance: number };
+  const year = Number(today().slice(0, 4));
+  const [{ data: inv, error: e1 }, { data: fc, error: e2 }] = await Promise.all([
+    db.from("invoices").select("invoice_number, currency, amount, amount_eur, fx_rate_eur, status, review_state")
+      .eq("user_id", userId).is("voided_at", null).is("duplicate_of", null).neq("status", "paid"),
+    db.from("nx_tax_forecast_live").select("figures").eq("user_id", userId).lte("year", year).order("year", { ascending: false }).limit(1),
+  ]);
+  if (e1) throw new Error(e1.message);
+  if (e2) throw new Error(e2.message);
+  const rate = Number((fc?.[0]?.figures as { set_aside_rate?: number } | undefined)?.set_aside_rate ?? NaN);
+  if (!Number.isFinite(rate)) return 0;
+  const open: OpenInvoice[] = (inv ?? [])
+    .filter((i) => (i.review_state ?? "confirmed") === "confirmed" && i.invoice_number)
+    .map((i) => ({
+      number: String(i.invoice_number), currency: String(i.currency), amount: Number(i.amount),
+      amount_eur: i.amount_eur != null ? Number(i.amount_eur) : i.fx_rate_eur != null ? round2(Number(i.amount) * Number(i.fx_rate_eur)) : i.currency === "EUR" ? Number(i.amount) : null,
+    }));
+  const fmt = (x: number, c: string) => new Intl.NumberFormat("nl-NL", { style: "currency", currency: c }).format(x);
+  let n = 0;
+  for (const a of arrivals(before, after, open, rate, match.tolerance)) {
+    const { data: seen } = await db.from("nx_alerts").select("id").eq("user_id", userId).eq("kind", "tax_pot").eq("ref", a.invoice).limit(1);
+    if (seen?.length) continue;
+    const t = arrivalText(a, rate, fmt);
+    const { error } = await db.from("nx_alerts").insert({ user_id: userId, kind: "tax_pot", title: t.title, detail: t.detail, ref: a.invoice });
+    if (error) throw new Error(error.message);
+    n++;
+  }
+  return n;
 }
 
 interface EtoroKeys { api_key: string; user_key: string }
@@ -432,14 +472,17 @@ export async function handler(req: Request): Promise<Response> {
       // The scheduler: one named user's overview (checks), or the daily sync for everyone.
       const sb = await req.clone().json().catch(() => ({}));
       if (sb.action === "overview" && typeof sb.user_id === "string") return json(await overview(db, cfg, sb.user_id));
-      if (sb.action === "etoro") {
-        const { data: holders, error } = await db.from("integration_connections").select("user_id").eq("provider", "etoro").neq("status", "revoked");
+      if (sb.action === "etoro" || sb.action === "quick") {
+        // The quarter-hour job: broker and wallet balances, which no bank limit holds back.
+        const providers = sb.action === "quick" ? ["etoro", "wise"] : ["etoro"];
+        const { data: holders, error } = await db.from("integration_connections").select("user_id, provider").in("provider", providers).neq("status", "revoked");
         if (error) throw new Error(error.message);
         const out: Record<string, unknown>[] = [];
-        for (const h of holders ?? []) {
-          const id = h.user_id as string;
-          const conn = (await connections(db, id)).get("etoro");
-          if (conn) out.push({ user: id.slice(0, 8), ...(await syncEtoro(db, cfg, id, conn)) });
+        for (const id of [...new Set((holders ?? []).map((h) => h.user_id as string))]) {
+          const conns = await connections(db, id);
+          const et = conns.get("etoro"), wi = conns.get("wise");
+          if (et && et.status !== "revoked" && providers.includes("etoro")) out.push({ user: id.slice(0, 8), ...(await syncEtoro(db, cfg, id, et)) });
+          if (wi && wi.status !== "revoked" && providers.includes("wise")) out.push({ user: id.slice(0, 8), ...(await syncWise(db, cfg, id, wi)) });
         }
         return json({ ok: true, users: out });
       }

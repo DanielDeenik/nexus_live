@@ -1,7 +1,7 @@
 // Money now page rules on made-up figures: when a number is from, which invoices the
 // "after invoices" figure waits on, and the bar behind each month row.
 import { assertEquals } from "jsr:@std/assert@1";
-import { type MoneyGroup, outShare, receivableDates, signed, whenLabel } from "../../apps/web/src/lib/moneyNow.ts";
+import { type MoneyGroup, outShare, potShare, receivableDates, signed, whenLabel } from "../../apps/web/src/lib/moneyNow.ts";
 
 const now = new Date("2026-12-02T09:30:00Z");
 
@@ -36,4 +36,12 @@ Deno.test("signed: plus and green in, minus and red out, zero plain, cents round
   assertEquals(signed(-20000, f), { text: "\u2212EUR 20000", tone: "bad" });
   assertEquals(signed(0, f), { text: "EUR 0", tone: "muted" });
   assertEquals(signed(-0.004, f), { text: "EUR 0", tone: "muted" });
+});
+
+Deno.test("tax pot: how full, never past full or below empty, full when nothing is needed", () => {
+  const pot = (balance: number | null, target: number) => ({ balance, jars: ["Tax"], missing_rate: null, target, short: 0, as_of: null });
+  assertEquals(potShare(pot(44000, 88000)), 0.5);
+  assertEquals(potShare(pot(100000, 88000)), 1);
+  assertEquals(potShare(pot(null, 88000)), 0);
+  assertEquals(potShare(pot(0, 0)), 1);
 });

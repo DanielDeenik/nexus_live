@@ -6,7 +6,7 @@ import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { Chip, PageHeader } from '../components/time/ui'
 import { supabase } from '../lib/supabase'
 import { callNexus, eur, money } from '../lib/nexus'
-import { BALANCE_FROM, type MoneyNow as Data, outShare, receivableDates, signed, whenLabel } from '../lib/moneyNow'
+import { BALANCE_FROM, type MoneyNow as Data, outShare, potShare, receivableDates, signed, whenLabel } from '../lib/moneyNow'
 
 // Money now: what you have today, starting from the bank's own figures. Every number says
 // when it is from. On opening, the banks are fetched again (the bank lets Nexus do that
@@ -67,6 +67,12 @@ export function MoneyNow() {
 
   useEffect(() => { void load().then(() => fetchBanks(false)) }, [load, fetchBanks])
 
+  const done = useCallback(async (id: string) => {
+    const { error: failed } = await supabase.from('nx_alerts').update({ seen_at: new Date().toISOString() }).eq('id', id)
+    if (failed) setError(failed.message)
+    else await load()
+  }, [load])
+
   if (loading && !data) return <div className="flex justify-center py-16"><LoadingSpinner /></div>
   if (!data) return <Card><p className="text-sm text-bad">Money now could not load: {error}</p></Card>
 
@@ -87,6 +93,15 @@ export function MoneyNow() {
         }
       />
       {error && <p className="text-sm text-bad">{error}</p>}
+      {(data.alerts ?? []).map((a) => (
+        <Card key={a.id} className="border-lemon flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-ink">{a.title}</p>
+            {a.detail && <p className="text-sm text-body">{a.detail}</p>}
+          </div>
+          <button type="button" onClick={() => void done(a.id)} className="btn-secondary text-sm">Done</button>
+        </Card>
+      ))}
       {(data.receivables_paid ?? []).length > 0 && (
         <Card className="border-lemon">
           <p className="text-sm text-body">
@@ -174,6 +189,26 @@ export function MoneyNow() {
             <div><div className="text-muted text-xs">Without a receipt</div><div className={`font-medium tabular-nums ${data.business.missing_receipts ? 'text-bad' : 'text-good'}`}>{data.business.missing_receipts} ({eur(data.business.missing_eur)})</div></div>
           </div>
           {data.business.missing_receipts > 0 && <Link to="/documents" className="text-sm underline text-body">Add the missing receipts</Link>}
+        </Section>
+
+        <Section title="Tax pot" aside="The Wise jar that holds the tax to set aside">
+          {!data.wise_connected ? (
+            <p className="text-sm text-body">Connect Wise to see your tax jar here: paste a Wise API token in <Link to="/settings#agents" className="underline">Settings</Link>. When a client payment lands in Wise, Nexus says how much goes in the jar.</p>
+          ) : !data.tax_pot ? (
+            <p className="text-sm text-body">No tax jar in Wise yet. Open a EUR jar named Tax in your Wise Business account; Nexus finds it on the next sync.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 gap-3 text-sm">
+                <div><div className="text-muted text-xs">In the pot</div><div className="text-ink font-medium tabular-nums">{data.tax_pot.balance != null ? eur(data.tax_pot.balance) : 'no rate'}</div></div>
+                <div><div className="text-muted text-xs">Needed</div><div className="text-ink font-medium tabular-nums">{eur(data.tax_pot.target)}</div></div>
+                <div><div className="text-muted text-xs">Still short</div><div className={`font-medium tabular-nums ${data.tax_pot.short > 0 ? 'text-bad' : 'text-good'}`}>{data.tax_pot.short > 0 ? signed(-data.tax_pot.short, eur).text : 'none'}</div></div>
+              </div>
+              <div className="h-2 rounded-full bg-chip" aria-hidden="true">
+                <div className="h-2 rounded-full bg-ink" style={{ width: `${Math.round(potShare(data.tax_pot) * 100)}%` }} />
+              </div>
+              <p className="text-xs text-muted">{data.tax_pot.jars.join(', ')}, {whenLabel(data.tax_pot.as_of, now)}</p>
+            </>
+          )}
         </Section>
 
         <Section title="Tax" aside={data.tax.year ? `Year ${data.tax.year}` : undefined}>
