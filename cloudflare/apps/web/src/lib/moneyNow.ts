@@ -13,7 +13,7 @@ export interface MoneyAccount {
   in_cash: boolean
 }
 export interface MoneyGroup { group: string; out: number; in: number; lines: number }
-export interface MoneyReceivable { number: string | null; due: string | null; amount: number; currency: string; amount_eur: number | null }
+export interface MoneyReceivable { number: string | null; due: string | null; amount: number; currency: string; amount_eur: number | null; paid_on?: string | null }
 export interface MoneyInvestment { label: string; currency: string; amount: number; amount_eur: number | null; as_of: string | null; positions: number | null }
 export interface MoneyFeed { source: string; at: string | null; status: string; valid_until?: string | null }
 export interface MoneyTrendPoint { date: string; total: number; cash: number; investments: number; tax: number }
@@ -30,6 +30,8 @@ export interface MoneyNow {
   free_after_receivables: number
   receivable: number | null
   receivables: MoneyReceivable[] | null
+  /** Invoices whose payment is already in the bank but are still open in the books. */
+  receivables_paid?: MoneyReceivable[] | null
   investments: number | null
   investment_rows: MoneyInvestment[] | null
   net_worth: number

@@ -9,7 +9,7 @@ The start page of Nexus Decision. It begins with what the bank says you have, an
 | Cash | Each account's balance: the bank's own figure where the bank feeds it (Enable Banking); for an account in `money.followed_accounts` (a savings account the bank feed cannot show), its last figure plus every transfer to or from it seen on your other accounts since; else opening balance plus the lines Nexus has. Accounts at zero without a feed (closed) are left out. An account older than `accounts.stale_days` is flagged. |
 | Tax to set aside | The live tax forecast (`nx_tax_forecast_live`), as the rest of Nexus counts it. |
 | Free to spend now | Cash less tax to set aside less fixed costs still due this month. |
-| Free once invoices are paid | The same plus the invoices you sent that are not paid yet, with their due dates. |
+| Free once invoices are paid | The same plus the invoices you sent that are not paid yet, with their due dates. An invoice whose payment is already in the bank (a line of a class in `money.payment_match`, within its tolerance of the euro amount, on or after the invoice period) no longer counts, and the page asks you to mark it paid in Moneybird. |
 | This month | Money in and out by the Notion Category (`category_group`, else `notion.category_groups`), leaving out own transfers and `money.transfer_groups`. |
 | Business costs | The expense agent's `expenses`: this month, this year, and how many have no receipt since `moneybird.sync_from`. |
 | Tax | Owed on income so far, by year end, and the filing date. |

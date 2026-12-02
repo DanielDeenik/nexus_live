@@ -87,6 +87,14 @@ export function MoneyNow() {
         }
       />
       {error && <p className="text-sm text-bad">{error}</p>}
+      {(data.receivables_paid ?? []).length > 0 && (
+        <Card className="border-lemon">
+          <p className="text-sm text-body">
+            Paid into your bank, still open in the books: {(data.receivables_paid ?? []).map((r) => `${r.number ?? 'invoice'} (${r.paid_on ? whenLabel(r.paid_on, now) : 'paid'})`).join(', ')}.
+            They are no longer counted as still to come. Mark {(data.receivables_paid ?? []).length === 1 ? 'it' : 'them'} paid in Moneybird.
+          </p>
+        </Card>
+      )}
       {stale.length > 0 && (
         <Card className="border-lemon">
           <p className="text-sm text-body">
