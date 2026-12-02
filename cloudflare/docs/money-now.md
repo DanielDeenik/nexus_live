@@ -35,3 +35,13 @@ The tax to set aside lives in a Wise jar whose name matches `money.tax_pot.jar_m
 When a client payment lands in Wise, the quarter-hour job (`nexus-etoro`, action `quick`) sees a main balance rise by an open invoice's amount, within `money.payment_match.tolerance`, and raises an alert: put the payment times the forecast's set-aside rate in the tax jar; the rest is free to move on. Wise lets a personal API token read balances but not statements, and not move invested money, so you make the move in the Wise app. Mark the alert done on Money now.
 
 Turn on Wise Interest for the jar's currency in the Wise app if you want the pot invested until the tax is due: it is a money market fund, not a deposit.
+
+## The rings and the look-through use the same money
+
+What you hold and owe behind the rings (the phone's Today ring, the web look-through and
+`nx_glance`) takes cash, the accounts, the invoices still to come and free to spend from Money
+now (`nx_glance_hold` over `nx_glance_facts`, migration `20261202000005`). So the ring counts
+savings followed through transfers, never counts an invoice already paid into the bank, and
+"Yours" is cash plus invoices still to come plus investments, less the tax to set aside. The
+assignment's pot and runway move by the same difference. `nx_money_now_from(facts)` is Money
+now worked out from facts already read, so the look-through reads the facts once.
