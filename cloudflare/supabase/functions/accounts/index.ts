@@ -8,6 +8,9 @@
 // POST { action: "eb_start", service_id }                  signed in; returns the bank's consent URL
 // POST { action: "eb_finish", code, state }                signed in; must be the user who started it
 // POST { action: "sync" }                                  signed in: banks, Wise and eToro now
+// POST { action: "refresh" }                               signed in, when Nexus opens: the same, unless
+//                                                          the last sync is under accounts.refresh_min_minutes old
+// POST { action: "etoro" } with the service key            every user's eToro only (the quarter-hour job)
 // POST { action: "disconnect", service_id }                signed in
 // POST { action: "dismiss_need", code }                    signed in
 // POST {} with the service key                             every user: the daily sync
@@ -20,7 +23,7 @@ import { json, preflight } from "../_shared/cors.ts";
 import { claimState, type Connection, connections, markConnection, type Provider, readSecret, redirectUri, saveConnection, signState } from "../_shared/connect.ts";
 import {
   type BankRow, type EbAccount, type EbAspsp, type EbBalance, type EbCredentials, type EbSession, type EbTransaction,
-  EnableBanking, importSigningKey, last4, pickBalance, toBankRow,
+  EnableBanking, importSigningKey, last4, pickBalance, psuHeaders, toBankRow,
 } from "../_shared/enableBanking.ts";
 import {
   type AccountState, addDays, buildNeeds, type CatalogItem, dayBatches, mapAccounts, type NexusAccount, newRows, parseCatalog, type ServiceState,
@@ -28,6 +31,12 @@ import {
 import { round2 } from "../_shared/fiscal/params.ts";
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** Whether an on-open refresh should fetch: never synced, or the last sync is at least `minMinutes` old. */
+export function refreshDue(lastSyncAt: string | null, minMinutes: number, now: Date): boolean {
+  if (!lastSyncAt) return true;
+  return now.getTime() - Date.parse(lastSyncAt) >= minMinutes * 60_000;
+}
 
 function text(cfg: AppConfig, key: string): string {
   const v = cfg[key];
@@ -105,7 +114,7 @@ const KIND_BY_TYPE: Record<string, string> = { CACC: "current", SVGS: "savings",
 
 // ---------------------------------------------------------------- bank sync
 
-async function syncBank(db: SupabaseClient, cfg: AppConfig, userId: string, eb: EnableBanking, link: BankLink, item: CatalogItem) {
+async function syncBank(db: SupabaseClient, cfg: AppConfig, userId: string, eb: EnableBanking, link: BankLink, item: CatalogItem, psu?: Record<string, string>) {
   const overlap = need(cfg, "accounts.overlap_days");
   const window = need(cfg, "accounts.match_window_days");
   const firstDays = need(cfg, "accounts.first_sync_days");
@@ -128,7 +137,7 @@ async function syncBank(db: SupabaseClient, cfg: AppConfig, userId: string, eb: 
       do {
         const q = new URLSearchParams({ date_from: from });
         if (key) q.set("continuation_key", key);
-        const page = await eb.call<{ transactions?: EbTransaction[]; continuation_key?: string | null }>("GET", `/accounts/${encodeURIComponent(a.uid)}/transactions?${q}`);
+        const page = await eb.call<{ transactions?: EbTransaction[]; continuation_key?: string | null }>("GET", `/accounts/${encodeURIComponent(a.uid)}/transactions?${q}`, undefined, psu);
         for (const t of page.transactions ?? []) {
           const r = toBankRow(t, a.source, a.account);
           if (r) rows.push(r);
@@ -142,7 +151,7 @@ async function syncBank(db: SupabaseClient, cfg: AppConfig, userId: string, eb: 
       const fresh = newRows(rows, have.map((h) => ({ date: h.booked_on, amount: h.amount })), window);
       totals.skipped_known += rows.length - fresh.length;
 
-      const bal = await eb.call<{ balances?: EbBalance[] }>("GET", `/accounts/${encodeURIComponent(a.uid)}/balances`).then((b) => pickBalance(b.balances ?? [])).catch(() => null);
+      const bal = await eb.call<{ balances?: EbBalance[] }>("GET", `/accounts/${encodeURIComponent(a.uid)}/balances`, undefined, psu).then((b) => pickBalance(b.balances ?? [])).catch(() => null);
 
       if (!existing) {
         // A bank account Nexus has not seen: it starts on the first day fetched,
@@ -285,7 +294,7 @@ async function syncEtoro(db: SupabaseClient, cfg: AppConfig, userId: string, con
   }
 }
 
-async function syncAll(db: SupabaseClient, cfg: AppConfig, userId: string) {
+async function syncAll(db: SupabaseClient, cfg: AppConfig, userId: string, psu?: Record<string, string>) {
   const catalog = parseCatalog(cfg["integrations.catalog"]);
   const conns = await connections(db, userId);
   const results: Record<string, unknown>[] = [];
@@ -294,7 +303,7 @@ async function syncAll(db: SupabaseClient, cfg: AppConfig, userId: string) {
     for (const link of await bankLinks(db, userId)) {
       if (link.status === "revoked") continue;
       const item = catalog.find((c) => c.id === link.catalog_id);
-      if (item) results.push(await syncBank(db, cfg, userId, eb, link, item));
+      if (item) results.push(await syncBank(db, cfg, userId, eb, link, item, psu));
     }
   }
   const wise = conns.get("wise");
@@ -423,6 +432,17 @@ export async function handler(req: Request): Promise<Response> {
       // The scheduler: one named user's overview (checks), or the daily sync for everyone.
       const sb = await req.clone().json().catch(() => ({}));
       if (sb.action === "overview" && typeof sb.user_id === "string") return json(await overview(db, cfg, sb.user_id));
+      if (sb.action === "etoro") {
+        const { data: holders, error } = await db.from("integration_connections").select("user_id").eq("provider", "etoro").neq("status", "revoked");
+        if (error) throw new Error(error.message);
+        const out: Record<string, unknown>[] = [];
+        for (const h of holders ?? []) {
+          const id = h.user_id as string;
+          const conn = (await connections(db, id)).get("etoro");
+          if (conn) out.push({ user: id.slice(0, 8), ...(await syncEtoro(db, cfg, id, conn)) });
+        }
+        return json({ ok: true, users: out });
+      }
       const { data: users } = await db.from("profiles").select("id");
       const out: Record<string, unknown>[] = [];
       for (const u of users ?? []) {
@@ -439,7 +459,16 @@ export async function handler(req: Request): Promise<Response> {
         return json(await overview(db, cfg, userId));
 
       case "sync":
-        return json({ results: await asRun(db, userId, "accounts_sync", "manual", null, () => syncAll(db, cfg, userId), { summarize: syncSummary, problems: syncProblems }), overview: await overview(db, cfg, userId) });
+        return json({ results: await asRun(db, userId, "accounts_sync", "manual", null, () => syncAll(db, cfg, userId, psuHeaders(req)), { summarize: syncSummary, problems: syncProblems }), overview: await overview(db, cfg, userId) });
+
+      case "refresh": {
+        // Nexus was opened: fetch now with the user's own headers, so the bank's background limit does not apply.
+        const links = await bankLinks(db, userId);
+        const last = links.map((l) => l.last_sync_at).filter((x): x is string => !!x).sort().pop() ?? null;
+        if (!refreshDue(last, need(cfg, "accounts.refresh_min_minutes"), new Date())) return json({ refreshed: false, last_sync_at: last });
+        const results = await asRun(db, userId, "accounts_sync", "manual", null, () => syncAll(db, cfg, userId, psuHeaders(req)), { summarize: syncSummary, problems: syncProblems });
+        return json({ refreshed: true, results });
+      }
 
       case "etoro_connect": {
         const keys = { api_key: String(body.api_key ?? "").trim(), user_key: String(body.user_key ?? "").trim() };

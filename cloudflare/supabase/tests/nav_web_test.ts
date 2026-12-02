@@ -18,9 +18,10 @@ Deno.test("every menu entry and sub entry is a routed page", () => {
   assertEquals(entries.filter((e) => !pages.includes(e)), []);
 });
 
-Deno.test("a sub page lights its own section, and the start page is Income & Tax only", () => {
+Deno.test("a sub page lights its own section, and the start page is Money now only", () => {
   assertEquals(sectionFor("/time/entries")?.label, "Time");
   assertEquals(sectionFor("/recruiter/fit")?.label, "Recruiter");
-  assertEquals(sectionFor("/")?.label, "Income & Tax");
+  assertEquals(sectionFor("/")?.label, "Money now");
+  assertEquals(sectionFor("/income")?.label, "Income & Tax");
   assertEquals(sectionFor("/nowhere"), undefined);
 });

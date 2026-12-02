@@ -60,20 +60,34 @@ export class EnableBanking {
   private token: { value: string; until: number } | null = null;
   constructor(private base: string, private cred: EbCredentials, private ttlSeconds: number) {}
 
-  async call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+  /** `psu`: the user's own headers when the user asked for this fetch (see psuHeaders); none for scheduled fetches. */
+  async call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, psu?: Record<string, string>): Promise<T> {
     const now = Math.floor(Date.now() / 1000);
     if (!this.token || this.token.until - 60 < now) {
       this.token = { value: await signToken(this.cred, this.base, this.ttlSeconds, now), until: now + this.ttlSeconds };
     }
     const res = await fetch(`${this.base}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${this.token.value}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${this.token.value}`, "Content-Type": "application/json", ...(psu ?? {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
     if (!res.ok) throw new Error(errorText(res.status, text));
     return (text ? JSON.parse(text) : {}) as T;
   }
+}
+
+/**
+ * The headers that tell the bank the account holder is using the app right now. A fetch that
+ * carries them is not held to the bank's few background fetches a day; send them only for a
+ * fetch the user started, with that user's own address and browser. Both or none: a bank that
+ * needs them refuses a fetch that carries only one.
+ */
+export function psuHeaders(req: Request): Record<string, string> | undefined {
+  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || (req.headers.get("x-real-ip") ?? "").trim();
+  const agent = (req.headers.get("user-agent") ?? "").trim();
+  if (!ip || !agent) return undefined;
+  return { "Psu-Ip-Address": ip, "Psu-User-Agent": agent };
 }
 
 export interface EbAspsp { name: string; country: string; maximum_consent_validity?: number }

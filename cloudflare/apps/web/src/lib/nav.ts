@@ -10,10 +10,11 @@ export interface NavItem {
 
 // The Nexus Decision sections, in the order of the Nexus Decision designs.
 export const NAV: NavItem[] = [
+  { label: 'Money now', path: '/' },
   { label: 'Look-through', path: '/look' },
   { label: 'Review', path: '/review' },
   { label: 'Forecast', path: '/forecast' },
-  { label: 'Income & Tax', path: '/' },
+  { label: 'Income & Tax', path: '/income' },
   { label: 'Expenses', path: '/expenses' },
   { label: 'Documents', path: '/documents' },
   { label: 'Tax filings', path: '/tax' },

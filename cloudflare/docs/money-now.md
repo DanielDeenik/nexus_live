@@ -1,0 +1,29 @@
+# Money now
+
+The start page of Nexus Decision. It begins with what the bank says you have, and every number says when it is from.
+
+## What it shows
+
+| Block | Where it comes from |
+|---|---|
+| Cash | Each account's balance: the bank's own figure where the bank feeds it (Enable Banking), else opening balance plus the lines Nexus has. Accounts at zero without a feed (closed) are left out. An account older than `accounts.stale_days` is flagged. |
+| Tax to set aside | The live tax forecast (`nx_tax_forecast_live`), as the rest of Nexus counts it. |
+| Free to spend now | Cash less tax to set aside less fixed costs still due this month. |
+| Free once invoices are paid | The same plus the invoices you sent that are not paid yet, with their due dates. |
+| This month | Money in and out by the Notion Category (`category_group`, else `notion.category_groups`), leaving out own transfers and `money.transfer_groups`. |
+| Business costs | The expense agent's `expenses`: this month, this year, and how many have no receipt since `moneybird.sync_from`. |
+| Tax | Owed on income so far, by year end, and the filing date. |
+| Investments and net worth | eToro and Wise at the newest ECB rate; net worth is cash plus investments plus invoices due, less tax. A snapshot a night (`nexus-net-worth`, 23:55) builds the trend over `money.trend_days`. |
+| How fresh | When each feed last brought in new figures. |
+
+All of it comes from one call, `nx_money_now()`.
+
+## How fresh the figures are
+
+| Feed | How often |
+|---|---|
+| Banks (Enable Banking) | Four background fetches a day (`nexus-accounts-sync`), plus a fetch whenever Money now opens and the last one is at least `accounts.refresh_min_minutes` old. That fetch carries your own address and browser (`Psu-Ip-Address`, `Psu-User-Agent`), so the bank counts it as you looking and its background limit does not apply. Scheduled fetches never carry them. |
+| eToro | Every quarter hour (`nexus-etoro`). |
+| Moneybird | Every quarter hour (`nexus-sync-moneybird`). |
+| Notion | Every ten minutes (`nexus-notion`). |
+| Amex | No feed yet: monthly statement import. |

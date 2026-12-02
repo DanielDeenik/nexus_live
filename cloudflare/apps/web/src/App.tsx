@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { Forecast } from './pages/Forecast'
+import { MoneyNow } from './pages/MoneyNow'
 import { Look } from './pages/Look'
 import { Settings } from './pages/Settings'
 import { IncomeTax } from './pages/IncomeTax'
@@ -80,7 +81,8 @@ function App() {
         onLogout={handleLogout}
       >
         <Routes>
-          <Route path="/" element={<IncomeTax />} />
+          <Route path="/" element={<MoneyNow />} />
+          <Route path="/income" element={<IncomeTax />} />
           <Route path="/look" element={<Look />} />
           <Route path="/forecast" element={<Forecast />} />
           <Route path="/review" element={<Review />} />
