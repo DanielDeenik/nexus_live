@@ -14,5 +14,7 @@ spendModelChecks()
 glanceChecks()
 subscriptionChecks()
 tagChecks()
+moneyNowChecks()
+lookChecks()
 if failures > 0 { print("\(failures) failed"); exit(1) }
 print("all core checks passed")

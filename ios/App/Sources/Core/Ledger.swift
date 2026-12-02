@@ -39,6 +39,13 @@ final class Ledger: ObservableObject {
     // Today, Slipping, A month and Assignment: one answer from nx_glance.
     @Published var glance: Glance?
     @Published var glanceError: String?
+    /// Money now (nx_money_now): balances with their source and age, free to spend, the tax pot.
+    @Published var moneyNow: MoneyNow?
+    @Published var moneyNowError: String?
+    @Published var fetchingBanks = false
+    /// The look-through (nx_look): the facts behind every ring, for the tables a slice opens.
+    @Published var look: Look?
+    @Published var lookError: String?
     // Tags on bank lines: the dimensions and their values (nx_tag_choices).
     @Published var tagChoices: [TagChoice] = []
 
@@ -83,6 +90,8 @@ final class Ledger: ObservableObject {
             let raw = try await backend.rpc("nx_money_summary", [:])
             summary = try JSONDecoder().decode(MoneySummary.self, from: JSONSerialization.data(withJSONObject: raw))
             await reloadGlance()
+            await reloadMoneyNow()
+            await reloadLook()
             error = nil
             Task { await self.refreshOverview() }
             await reloadSpend()

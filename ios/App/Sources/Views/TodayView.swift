@@ -10,25 +10,43 @@ enum RingColor {
     static let living = Color(red: 51 / 255, green: 140 / 255, blue: 237 / 255)
     static let yours = Color(red: 210 / 255, green: 142 / 255, blue: 5 / 255)
 
+    // Inside living costs: four hues in ring order whose neighbours stay apart on the dark
+    // surface, the wrap from the last back to the first included (dataviz validator, dark mode).
+    static let discretionary = Color(red: 0 / 255, green: 168 / 255, blue: 136 / 255)
+    static let fixed = Color(red: 231 / 255, green: 102 / 255, blue: 36 / 255)
+    static let dayToDay = Color(red: 51 / 255, green: 140 / 255, blue: 237 / 255)
+    static let other = Color(red: 210 / 255, green: 142 / 255, blue: 5 / 255)
+
     static func of(_ key: String) -> Color {
         switch key {
         case "tax": return tax
         case "business": return business
         case "living": return living
+        case "discretionary": return discretionary
+        case "fixed": return fixed
+        case "variable": return dayToDay
+        case "other": return other
         default: return yours
         }
     }
 }
 
 /// A ring of arcs with a small gap between neighbours, and whatever belongs in the middle.
+/// With `onPick`, a tap on an arc (or near it: the target is wider than the stroke) picks its key,
+/// and the picked arc draws thicker.
 struct Ring<Centre: View>: View {
     let arcs: [RingArc]
     let lineWidth: CGFloat
+    var selected: String? = nil
+    var onPick: ((String) -> Void)? = nil
     private let centre: Centre
 
-    init(arcs: [RingArc], lineWidth: CGFloat = 14, @ViewBuilder centre: () -> Centre) {
+    init(arcs: [RingArc], lineWidth: CGFloat = 14, selected: String? = nil, onPick: ((String) -> Void)? = nil,
+         @ViewBuilder centre: () -> Centre) {
         self.arcs = arcs
         self.lineWidth = lineWidth
+        self.selected = selected
+        self.onPick = onPick
         self.centre = centre()
     }
 
@@ -36,17 +54,30 @@ struct Ring<Centre: View>: View {
     private var gap: Double { arcs.count > 1 ? 0.004 : 0 }
 
     var body: some View {
-        ZStack {
-            Circle().stroke(Color(.tertiarySystemFill), lineWidth: lineWidth)
-            ForEach(arcs) { arc in
-                Circle()
-                    .trim(from: arc.from + gap, to: max(arc.to - gap, arc.from + gap))
-                    .stroke(RingColor.of(arc.key), style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
-                    .rotationEffect(.degrees(-90))
+        GeometryReader { proxy in
+            ZStack {
+                Circle().stroke(Color(.tertiarySystemFill), lineWidth: lineWidth)
+                ForEach(arcs) { arc in
+                    Circle()
+                        .trim(from: arc.from + gap, to: max(arc.to - gap, arc.from + gap))
+                        .stroke(RingColor.of(arc.key),
+                                style: StrokeStyle(lineWidth: arc.key == selected ? lineWidth + 6 : lineWidth, lineCap: .butt))
+                        .rotationEffect(.degrees(-90))
+                }
+                centre
             }
-            centre
+            .padding(lineWidth / 2)
+            .contentShape(Rectangle())
+            .onTapGesture(coordinateSpace: .local) { point in
+                guard let onPick,
+                      let key = GlanceMath.arc(x: Double(point.x), y: Double(point.y), width: Double(proxy.size.width),
+                                               height: Double(proxy.size.height), lineWidth: Double(lineWidth), arcs: arcs)
+                else { return }
+                onPick(key)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(arcs.map { "\($0.label) \(Int($0.amount.rounded()))" }.joined(separator: ", "))
         }
-        .padding(lineWidth / 2)
     }
 }
 
@@ -69,29 +100,43 @@ struct RingCentre: View {
     }
 }
 
-/// The rows under a ring: a colour, a name and an amount.
+/// The rows under a ring: a colour, a name and an amount. With `onPick` every row opens what is
+/// behind it, the same as a tap on its arc.
 struct LegendCard: View {
     let slices: [Glance.Slice]
     let currency: String
+    var onPick: ((Glance.Slice) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
                 if index > 0 { Divider() }
-                HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: 3).fill(RingColor.of(slice.key)).frame(width: 12, height: 12)
-                    Text(slice.label)
-                    Spacer()
-                    Text(Money.format(slice.amount.rounded(), currency))
-                        .monospacedDigit()
-                        .fontWeight(.semibold)
-                        .foregroundStyle(slice.amount < 0 ? Color.red : Color.primary)
+                if let onPick {
+                    Button { onPick(slice) } label: { row(slice, chevron: true) }.buttonStyle(.plain)
+                } else {
+                    row(slice, chevron: false)
                 }
-                .frame(minHeight: 44)
             }
         }
         .padding(.horizontal, 16)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func row(_ slice: Glance.Slice, chevron: Bool) -> some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 3).fill(RingColor.of(slice.key)).frame(width: 12, height: 12)
+            Text(slice.label).foregroundStyle(Color.primary)
+            Spacer()
+            Text(Money.format(slice.amount.rounded(), currency))
+                .monospacedDigit()
+                .fontWeight(.semibold)
+                .foregroundStyle(slice.amount < 0 ? Color.red : Color.primary)
+            if chevron {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -111,8 +156,10 @@ func follow(_ item: Glance.Item, in glance: Glance, router: AppRouter, openURL: 
 
 // MARK: Today
 
-/// Today: what is yours after tax as one ring, the next thing to do, and how much is slipping.
-/// The target, the sliders and the reviews are one tap down.
+/// Today: Money now (cash, the tax to set aside, free to spend now and once invoices are paid),
+/// anything that needs you, the ring of what is yours (every slice opens what is behind it), the
+/// next thing to do and how much is slipping. Every balance says where
+/// it comes from and when; Money now in full, a month, the target and the reviews are one tap down.
 struct TodayView: View {
     @EnvironmentObject private var ledger: Ledger
     @EnvironmentObject private var router: AppRouter
@@ -120,24 +167,31 @@ struct TodayView: View {
     @State private var loggingCost = false
     @State private var pickPhoto = false
     @State private var takePhoto = false
+    @State private var picked: LookPick?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 16) {
+                    if let money = ledger.moneyNow {
+                        freshness(money)
+                        MoneyNotes(data: money)
+                        MoneyTiles(data: money)
+                    } else if let problem = ledger.moneyNowError {
+                        ContentUnavailableView("Money now could not load", systemImage: "exclamationmark.triangle",
+                                               description: Text(problem))
+                    }
                     if let glance = ledger.glance {
-                        Ring(arcs: GlanceMath.arcs(glance.today.slices)) {
-                            RingCentre(amount: glance.today.yours, caption: glance.today.caption, currency: ledger.baseCurrency)
-                        }
-                        .frame(width: 232, height: 232)
-                        .padding(.top, 4)
-                        LegendCard(slices: glance.today.slices, currency: ledger.baseCurrency)
+                        // What is yours: the same cash and invoices as the figures above, less the tax.
+                        PickableRing(ring: "yours", slices: glance.today.slices, centre: glance.today.yours,
+                                     caption: glance.today.caption, currency: ledger.baseCurrency, size: 232) { picked = $0 }
+                            .padding(.top, 8)
                         if let next = glance.today.next { nextCard(next, glance) }
                         links(glance)
                     } else if let problem = ledger.glanceError {
                         ContentUnavailableView("Today could not load", systemImage: "exclamationmark.triangle",
                                                description: Text(problem))
-                    } else {
+                    } else if ledger.moneyNow == nil {
                         ProgressView().padding(.top, 120)
                     }
                 }
@@ -167,7 +221,16 @@ struct TodayView: View {
                     } label: { Image(systemName: "plus") }
                 }
             }
-            .refreshable { await ledger.reload() }
+            .refreshable {
+                await ledger.reload()
+                await ledger.fetchBanks(force: false)
+            }
+            // Opening Today fetches the banks again; the server skips it when the last fetch is recent.
+            .task {
+                if ledger.moneyNow == nil { await ledger.reloadMoneyNow() }
+                await ledger.fetchBanks(force: false)
+            }
+            .navigationDestination(item: $picked) { TopicView(pick: $0) }
             .sheet(isPresented: $loggingCost) { LogView() }
             .receiptCapture(pickPhoto: $pickPhoto, takePhoto: $takePhoto)
         }
@@ -191,8 +254,27 @@ struct TodayView: View {
         .buttonStyle(.plain)
     }
 
+    /// When the figures are from, and whether the bank is being fetched right now.
+    private func freshness(_ money: MoneyNow) -> some View {
+        HStack(spacing: 6) {
+            if ledger.fetchingBanks {
+                ProgressView().controlSize(.mini)
+                Text("Fetching from the bank")
+            } else {
+                Text("Figures of \(MoneyNowMath.when(money.as_of))")
+            }
+            Spacer()
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+
     private func links(_ glance: Glance) -> some View {
         VStack(spacing: 0) {
+            NavigationLink { MoneyNowView() } label: { linkRow("Money now in full", icon: "banknote") }
+            Divider().padding(.leading, 52)
+            NavigationLink { LookView() } label: { linkRow("Look-through", icon: "magnifyingglass") }
+            Divider().padding(.leading, 52)
             if glance.month != nil {
                 NavigationLink { MonthView() } label: { linkRow("A month", icon: "chart.pie") }
                 Divider().padding(.leading, 52)
@@ -299,6 +381,7 @@ struct SlippingView: View {
 struct MonthView: View {
     @EnvironmentObject private var ledger: Ledger
     @State private var onBudget = false
+    @State private var picked: LookPick?
 
     var body: some View {
         ScrollView {
@@ -312,12 +395,10 @@ struct MonthView: View {
                         Text("On budget").tag(true)
                     }
                     .pickerStyle(.segmented)
-                    Ring(arcs: GlanceMath.arcs(GlanceMath.monthSlices(month, onBudget: onBudget))) {
-                        RingCentre(amount: mode.left, caption: mode.left < 0 ? "short of living costs" : "left to invest",
-                                   currency: ledger.baseCurrency)
-                    }
-                    .frame(width: 220, height: 220)
-                    LegendCard(slices: GlanceMath.monthLegend(month, onBudget: onBudget), currency: ledger.baseCurrency)
+                    PickableRing(ring: "month", slices: GlanceMath.monthSlices(month, onBudget: onBudget), centre: mode.left,
+                                 caption: mode.left < 0 ? "short of living costs" : "left to invest",
+                                 currency: ledger.baseCurrency, size: 220,
+                                 legend: GlanceMath.monthLegend(month, onBudget: onBudget)) { picked = $0 }
                     if let line = mode.line {
                         Text(line).font(.subheadline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,6 +408,7 @@ struct MonthView: View {
             }
         }
         .navigationTitle("A month")
+        .navigationDestination(item: $picked) { TopicView(pick: $0) }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if ledger.glance?.assignment != nil {
