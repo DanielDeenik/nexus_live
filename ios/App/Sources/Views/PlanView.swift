@@ -75,6 +75,7 @@ struct PlanView: View {
                         Text("Every forecast shows its assumption: personal projections changed what people saved (Goda, Manchester and Sojourner 2014).")
                     }
                 }
+                PlanAheadSection()
                 Section {
                     NavigationLink { PurchaseReviewView() } label: { Label("Recurring charges and your cuts", systemImage: "arrow.triangle.2.circlepath") }
                     NavigationLink { TaxPlanView() } label: { Label("Tax year, payments and structure", systemImage: "building.columns") }

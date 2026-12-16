@@ -42,6 +42,9 @@ final class Ledger: ObservableObject {
     /// Money now (nx_money_now): balances with their source and age, free to spend, the tax pot.
     @Published var moneyNow: MoneyNow?
     @Published var moneyNowError: String?
+    /// Holidays and bigger costs, and the month each fits (nx_plan_ahead); added on the web.
+    @Published var planAhead: PlanAhead?
+    @Published var planAheadError: String?
     @Published var fetchingBanks = false
     /// The look-through (nx_look): the facts behind every ring, for the tables a slice opens.
     @Published var look: Look?
@@ -92,6 +95,7 @@ final class Ledger: ObservableObject {
             await reloadGlance()
             await reloadMoneyNow()
             await reloadLook()
+            await reloadPlanAhead()
             error = nil
             Task { await self.refreshOverview() }
             await reloadSpend()
