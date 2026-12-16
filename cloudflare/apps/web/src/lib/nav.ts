@@ -14,6 +14,7 @@ export const NAV: NavItem[] = [
   { label: 'Look-through', path: '/look' },
   { label: 'Review', path: '/review' },
   { label: 'Forecast', path: '/forecast' },
+  { label: 'Plan ahead', path: '/plan' },
   { label: 'Income & Tax', path: '/income' },
   { label: 'Expenses', path: '/expenses' },
   { label: 'Documents', path: '/documents' },
