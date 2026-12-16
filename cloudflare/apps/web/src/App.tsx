@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-
 import { Layout } from './components/Layout'
 import { Forecast } from './pages/Forecast'
 import { MoneyNow } from './pages/MoneyNow'
+import { PlanAhead } from './pages/PlanAhead'
 import { Look } from './pages/Look'
 import { Settings } from './pages/Settings'
 import { IncomeTax } from './pages/IncomeTax'
@@ -85,6 +86,7 @@ function App() {
           <Route path="/income" element={<IncomeTax />} />
           <Route path="/look" element={<Look />} />
           <Route path="/forecast" element={<Forecast />} />
+          <Route path="/plan" element={<PlanAhead />} />
           <Route path="/review" element={<Review />} />
           <Route path="/expenses" element={<Expenses />} />
           <Route path="/documents" element={<Documents />} />
